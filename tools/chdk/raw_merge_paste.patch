@@ -1,6 +1,6 @@
---- raw_merge.orig.c	2026-11-26 17:41:42
-+++ raw_merge.c	2026-11-30 10:31:23
-@@ -310,8 +310,148 @@
+--- tools/chdk/raw_merge.orig.c	2026-12-02 23:08:23
++++ tools/chdk/raw_merge.c	2026-12-02 23:08:23
+@@ -310,8 +310,268 @@
      return 1;
  }
  
@@ -130,8 +130,128 @@
 +    return ok;
 +}
 +
++// ---------------------------------------------------------------- CanonMod overlay
++// Paint a pre-rendered overlay (tools/cinestill_strip.py, *.OVL) into the raw
++// buffer of the shot being processed: the realistic CineStill film strip.
++//   raw_merge_add_file("*OVERLAY*|A/CHDK/DATA/CS/CS.OVL|jl|jt|rx|ry|g1x|g1y|bx|by|g2x|g2y|black|white")
++//   raw_merge_add_file("*OVERLAY*?")   -> true only with this build
++// jl/jt = JPEG area origin, then the CFA offsets (rawop.get_cfa_offsets) and the
++// black/white levels. File (little endian):
++//   "OVL1", u16 ncol, ncol x (u16 r, g, b: raw fractions x1000),
++//   u16 nchunks, per chunk: u16 bx, by, bw, bh (2x2 blocks from jl/jt), u32 nruns,
++//   nruns x (u16 count, u8 colour) row by row; colour 255 = leave the photo alone.
++// Only call it inside the raw hook (between raw_merge_start and raw_merge_end).
++#define OVL_TAG     "*OVERLAY*"
++#define OVL_TAG_LEN 9
++#define OVL_MAXCOL  255
++#define OVL_BUF     4096
++
++typedef struct { int fd; unsigned char buf[OVL_BUF]; int len, pos; } ovl_reader;
++
++static int ovl_byte(ovl_reader *r)
++{
++    if (r->pos >= r->len) {
++        r->len = read(r->fd, r->buf, OVL_BUF);
++        r->pos = 0;
++        if (r->len <= 0) return -1;
++    }
++    return r->buf[r->pos++];
++}
++
++static int ovl_u16(ovl_reader *r, unsigned *out)
++{
++    int a = ovl_byte(r), b = ovl_byte(r);
++    if (a < 0 || b < 0) return 0;
++    *out = (unsigned)a | ((unsigned)b << 8);
++    return 1;
++}
++
++static int raw_overlay(const char *spec)          // spec = "|path|jl|jt|rx|ry|g1x|g1y|bx|by|g2x|g2y|black|white"
++{
++    char path[100];
++    const char *s = spec, *bar;
++    unsigned v[12];
++    int i;
++
++    if (*s++ != '|') return 0;
++    bar = strchr(s, '|');
++    if (!bar || bar == s || (bar - s) >= (int)sizeof(path)) return 0;
++    memcpy(path, s, bar - s);
++    path[bar - s] = 0;
++    s = bar;
++    for (i = 0; i < 12; i++) {
++        if (*s++ != '|' || !paste_uint(&s, &v[i])) return 0;
++    }
++    if (*s != 0) return 0;
++    unsigned jl = v[0], jt = v[1], black = v[10], white = v[11];
++    unsigned ox[4] = { v[2], v[4], v[6], v[8] }, oy[4] = { v[3], v[5], v[7], v[9] };   // r, g1, b, g2
++    if (white <= black || (jl & 1) || (jt & 1)) return 0;
++    for (i = 0; i < 4; i++) if (ox[i] > 1 || oy[i] > 1) return 0;
++    if (!get_raw_image_addr()) return 0;
++
++    ovl_reader *r = malloc(sizeof(ovl_reader));
++    unsigned short (*pal)[3] = malloc(sizeof(unsigned short) * 3 * OVL_MAXCOL);
++    if (!r || !pal) { if (r) free(r); if (pal) free(pal); return 0; }
++    r->fd = open(path, O_RDONLY, 0777);
++    r->len = r->pos = 0;
++    int ok = (r->fd >= 0);
++    unsigned ncol = 0, nchunks = 0, k, span = white - black;
++
++    if (ok) ok = (ovl_byte(r) == 'O' && ovl_byte(r) == 'V' && ovl_byte(r) == 'L' && ovl_byte(r) == '1');
++    if (ok) ok = ovl_u16(r, &ncol) && ncol > 0 && ncol <= OVL_MAXCOL;
++    for (k = 0; ok && k < ncol; k++) {
++        unsigned c, j;
++        for (j = 0; j < 3 && ok; j++) {
++            ok = ovl_u16(r, &c) && c <= 1000;
++            if (ok) pal[k][j] = (unsigned short)(black + span * c / 1000);
++        }
++    }
++    if (ok) ok = ovl_u16(r, &nchunks);
++    started();
++    while (ok && nchunks--) {
++        unsigned bx, by, bw, bh, lo, hi, nruns, n = 0, total;
++        ok = ovl_u16(r, &bx) && ovl_u16(r, &by) && ovl_u16(r, &bw) && ovl_u16(r, &bh) &&
++             ovl_u16(r, &lo) && ovl_u16(r, &hi);
++        if (!ok) break;
++        nruns = lo | (hi << 16);
++        total = bw * bh;
++        if (jl + 2 * (bx + bw) > (unsigned)camera_sensor.raw_rowpix ||
++            jt + 2 * (by + bh) > (unsigned)camera_sensor.raw_rows) { ok = 0; break; }
++        while (ok && nruns--) {
++            unsigned count; int col;
++            ok = ovl_u16(r, &count);
++            col = ovl_byte(r);
++            if (!ok || col < 0 || n + count > total) { ok = 0; break; }
++            if (col != 255) {
++                if ((unsigned)col >= ncol) { ok = 0; break; }
++                unsigned m;
++                for (m = n; m < n + count; m++) {
++                    unsigned x = jl + 2 * (bx + m % bw), y = jt + 2 * (by + m / bw);
++                    set_raw_pixel(x + ox[0], y + oy[0], pal[col][0]);
++                    set_raw_pixel(x + ox[1], y + oy[1], pal[col][1]);
++                    set_raw_pixel(x + ox[2], y + oy[2], pal[col][2]);
++                    set_raw_pixel(x + ox[3], y + oy[3], pal[col][1]);
++                }
++            }
++            n += count;
++        }
++    }
++    finished();
++    if (r->fd >= 0) close(r->fd);
++    free(pal);
++    free(r);
++    return ok;
++}
++
  int raw_merge_add_file(const char * filename)
  {
++    if (filename && strncmp(filename, OVL_TAG, OVL_TAG_LEN) == 0)
++    {
++        const char *spec = filename + OVL_TAG_LEN;
++        if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
++        if (!running) return 0;                           // only between start and end (raw hook)
++        return raw_overlay(spec);
++    }
 +    if (filename && strncmp(filename, SCREEN_TAG, SCREEN_TAG_LEN) == 0)
 +    {
 +        const char *spec = filename + SCREEN_TAG_LEN;
@@ -149,7 +269,7 @@
      unsigned src,i,j;
      FILE *fbrawin=NULL,*fbrawout,*fcraw;
      struct stat st;
-@@ -425,6 +565,7 @@
+@@ -425,6 +685,7 @@
      {
          free(rawrow);
          free(row);

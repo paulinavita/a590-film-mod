@@ -72,6 +72,11 @@ copy_mod() {
   COPYFILE_DISABLE=1 cp "$ROOT"/sdcard/CHDK/DATA/STK/* "$CARD/CHDK/DATA/STK/"
   mkdir -p "$CARD/CHDK/DATA/FRM"
   COPYFILE_DISABLE=1 cp "$ROOT"/sdcard/CHDK/DATA/FRM/* "$CARD/CHDK/DATA/FRM/"
+  # CineStill film strip overlays (tools/cinestill_strip.py --camera), painted by the CanonMod _rawop.flt
+  if [[ -d "$ROOT/sdcard/CHDK/DATA/CS" ]]; then
+    mkdir -p "$CARD/CHDK/DATA/CS"
+    COPYFILE_DISABLE=1 cp "$ROOT"/sdcard/CHDK/DATA/CS/*.OVL "$CARD/CHDK/DATA/CS/"
+  fi
   # boot picture (tools/boot_image.py), drawn by the CanonMod _rawop.flt
   for b in BOOT.BIN BOOTR.BIN; do                  # playback / shooting-mode palette
     [[ -f "$ROOT/sdcard/CHDK/DATA/$b" ]] && COPYFILE_DISABLE=1 cp "$ROOT/sdcard/CHDK/DATA/$b" "$CARD/CHDK/DATA/"

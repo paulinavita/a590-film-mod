@@ -4,7 +4,7 @@
 //
 //   node test/camera_sim.mjs            (exit code 0 = all checks passed)
 import fengari from 'fengari';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 const { lua, lauxlib, lualib, to_luastring } = fengari;
@@ -114,6 +114,16 @@ const pastes = [];
 fn('raw_merge_add_file', () => {
   const p = str(1);
   if (!mergeOpen) return ret(false);                         // CHDK stand-in before raw_merge_start
+  if (p.startsWith('*OVERLAY*')) {                             // CineStill strip: CanonMod module only, inside the hook
+    if (!PASTE) return ret(false);
+    if (p === '*OVERLAY*?') return ret(true);
+    const parts = p.slice(9).split('|');                      // '', path, jl, jt, 8 cfa numbers, black, white
+    const nums = parts.slice(2).map(Number);
+    const ok = hookReady && parts.length === 14 && nums.every(Number.isInteger) && nums[0] % 2 === 0 && nums[1] % 2 === 0 &&
+      existsSync(here('../sdcard/CHDK/' + parts[1].replace('A/CHDK/', '')));
+    log.push(`overlay ${parts[1].split('/').pop()}${ok ? '' : ' FAILED'}`);
+    return ret(ok);
+  }
   if (p.startsWith('*SCREEN*')) {                              // boot picture: CanonMod module only
     if (!PASTE) return ret(false);
     if (p !== '*SCREEN*?') log.push('boot picture drawn: ' + p.slice(9));
@@ -272,6 +282,7 @@ rawop = {
   get_jpeg_left=function() return 24 end, get_jpeg_top=function() return 21 end,
   get_jpeg_width=function() return 3264 end, get_jpeg_height=function() return 2448 end,
   get_white_level=function() return 1023 end, get_black_level=function() return 31 end,
+  get_cfa_offsets=function() return { r = { x = 0, y = 1 }, g1 = { x = 0, y = 0 }, b = { x = 1, y = 0 }, g2 = { x = 1, y = 1 } } end,
   fill_rect=function(x,y,w,h,v) __rect(x,y,w,h,v) end,
   fill_rect_rgbg=function(x,y,w,h,r,g,b,g2) __rgbg(x,y,w,h,math.floor(r),math.floor(g),math.floor(b)) end,
 }
@@ -346,6 +357,14 @@ if (CINE) {
   const cineIdx = JSON.parse(readFileSync(here('../app/recipes.json'), 'utf8')).recipes.findIndex((r) => r.id === 'cinestill') + 1;
   const cineCurve = `file CM${String(cineIdx).padStart(2, '0')}.CVF`;
   check(curveHistory.includes(cineCurve), `CineStill: its own curve loaded (${[...new Set(curveHistory)].join(', ')})`);
+  if (PASTE) {
+    const ov = log.filter((l) => l.startsWith('overlay '));
+    check(ov.length === 4 && ov.every((l) => !l.includes('FAILED')) && ov.filter((l) => l === 'overlay CS.OVL').length === 2 &&
+      ov.some((l) => /^overlay CSN0\d\d\.OVL$/.test(l)),
+      `CineStill: realistic strip + frame-number patch painted by the module for each shot (${JSON.stringify(ov)})`);
+  } else {
+    check(!log.some((l) => l.startsWith('overlay ')), 'CineStill without the CanonMod module: falls back to the painted strip');
+  }
   process.exit(failed ? 1 : 0);
 }
 if (BOOT_CAMERA) check(autoSkips === 1, `switched on in CAMERA with the clock lost: mod skipped Canon's date question once by itself (${autoSkips}x)`);

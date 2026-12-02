@@ -477,6 +477,12 @@ function M.stamp(opts)
     -- CineStill 800T film strip (only on the CineStill film, which locks it):
     -- black film base, 8 dark sprocket holes with a thin umber rim, lemon edge print
     -- along the outer edges: "8100-n   CINESTILL 800T" on top, "n   >nA" below
+    -- (only a fallback: normally the realistic pre-rendered strip is already in
+    -- the raw data, painted by the CanonMod module -> opts.overlay_done)
+    if opts.overlay_done then
+      M.timing = "cinestill overlay"
+      return
+    end
     local look = opts.sticker_lookup or function() return "W" end
     -- CSEDGE / CSRIM are painted brighter + redder: the CineStill curve and Canon's
     -- colour crush them (measured on the camera) to lemon text and a dark rust rim

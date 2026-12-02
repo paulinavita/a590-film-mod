@@ -886,6 +886,7 @@ local function cinestill_overlay(n)
   local t0 = get_tick_count()
   local ok, r = pcall(function()
     local jl, jt = rawop.get_jpeg_left(), rawop.get_jpeg_top()
+    jl, jt = jl - jl % 2, jt - jt % 2               -- whole 2x2 Bayer blocks (CFA offsets are for even x, y)
     local c = rawop.get_cfa_offsets()
     local tail = string.format("|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d", jl, jt, c.r.x, c.r.y, c.g1.x, c.g1.y,
       c.b.x, c.b.y, c.g2.x, c.g2.y, rawop.get_black_level(), rawop.get_white_level())

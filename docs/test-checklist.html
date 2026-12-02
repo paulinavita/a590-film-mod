@@ -1,0 +1,434 @@
+<title>CanonMod Field Test</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one narrow column of test cards grouped by area, sticky progress bar on top. Darkroom palette: graphite neutrals, safelight amber accent. */
+:root {
+  --bg: #f3f3f1;
+  --surface: #ffffff;
+  --line: #dddcd7;
+  --fg: #1d1e1c;
+  --muted: #6b6c66;
+  --accent: #b7790c;
+  --accent-ink: #ffffff;
+  --pass: #1f8a4c;
+  --pass-bg: #e3f4ea;
+  --fail: #c2322d;
+  --fail-bg: #fbe7e6;
+  --skip: #6b6c66;
+  --skip-bg: #ecebe7;
+  --display: "Space Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #141513; --surface: #1d1e1b; --line: #2f302c; --fg: #ecebe6; --muted: #9a9b94;
+    --accent: #f0b43a; --accent-ink: #1d1500;
+    --pass: #4cc47e; --pass-bg: #15301f; --fail: #f06a62; --fail-bg: #3a1716; --skip: #9a9b94; --skip-bg: #262724;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #141513; --surface: #1d1e1b; --line: #2f302c; --fg: #ecebe6; --muted: #9a9b94;
+  --accent: #f0b43a; --accent-ink: #1d1500;
+  --pass: #4cc47e; --pass-bg: #15301f; --fail: #f06a62; --fail-bg: #3a1716; --skip: #9a9b94; --skip-bg: #262724;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font: 15px/1.5 var(--body);
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 0 48px;
+}
+body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-area-inset-top, 0px); z-index: 10; background: var(--bg); }
+.wrap { max-width: 760px; margin: 0 auto; }
+header.top { padding-block: 28px 8px; }
+.eyebrow { font: 500 12px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h1 { font: 700 clamp(28px, 6vw, 40px)/1.05 var(--display); margin: 8px 0 6px; text-wrap: balance; }
+.sub { color: var(--muted); margin: 0; max-width: 62ch; }
+.build { font: 500 12px/1.4 var(--mono); color: var(--muted); margin-top: 10px; }
+
+.bar {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 5; background: var(--bg);
+  padding-block: 12px; border-bottom: 1px solid var(--line); margin-bottom: 8px;
+  display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center;
+}
+.counts { display: flex; gap: 8px; flex-wrap: wrap; font: 500 13px/1 var(--mono); font-variant-numeric: tabular-nums; }
+.pill { padding: 6px 9px; border-radius: 999px; background: var(--skip-bg); color: var(--muted); }
+.pill.pass { background: var(--pass-bg); color: var(--pass); }
+.pill.fail { background: var(--fail-bg); color: var(--fail); }
+.meter { flex: 1 1 160px; height: 8px; border-radius: 99px; background: var(--skip-bg); overflow: hidden; display: flex; min-width: 120px; }
+.meter i { display: block; height: 100%; }
+.meter .p { background: var(--pass); } .meter .f { background: var(--fail); } .meter .s { background: var(--muted); opacity: .5; }
+.filters { display: flex; gap: 6px; }
+.filters button, .st button {
+  font: 600 13px/1 var(--body); border: 1px solid var(--line); background: var(--surface); color: var(--fg);
+  min-height: 36px; padding: 0 12px; border-radius: 8px; cursor: pointer;
+}
+.filters button[aria-pressed="true"] { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+button:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.notice { margin: 10px 0; padding: 10px 12px; border-radius: 8px; background: var(--skip-bg); color: var(--muted); font-size: 13px; }
+.notice[hidden] { display: none; }
+
+section.group { margin-top: 26px; }
+section.group h2 { font: 700 18px/1.2 var(--display); margin: 0 0 4px; display: flex; gap: 10px; align-items: baseline; }
+section.group h2 .k { font: 500 12px/1 var(--mono); color: var(--accent); }
+section.group .gnote { color: var(--muted); font-size: 13px; margin: 0 0 10px; }
+.cards { display: grid; gap: 10px; }
+
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px;
+  display: grid; gap: 10px; border-left: 4px solid var(--line); min-width: 0;
+}
+.card[data-status="pass"] { border-left-color: var(--pass); }
+.card[data-status="fail"] { border-left-color: var(--fail); }
+.card[data-status="skip"] { border-left-color: var(--skip); }
+.card[hidden] { display: none; }
+.head { display: flex; gap: 10px; align-items: baseline; }
+.id { font: 500 12px/1 var(--mono); color: var(--muted); flex: none; }
+.title { font-weight: 600; }
+.new { font: 500 10px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--accent-ink); background: var(--accent); padding: 3px 6px; border-radius: 4px; flex: none; }
+.steps { margin: 0; padding-left: 18px; color: var(--fg); }
+.steps li { margin: 2px 0; }
+.expect { font-size: 13px; color: var(--muted); }
+.expect b { color: var(--fg); font-weight: 600; }
+.st { display: flex; gap: 6px; flex-wrap: wrap; }
+.st button[aria-pressed="true"][data-v="pass"] { background: var(--pass); color: #fff; border-color: var(--pass); }
+.st button[aria-pressed="true"][data-v="fail"] { background: var(--fail); color: #fff; border-color: var(--fail); }
+.st button[aria-pressed="true"][data-v="skip"] { background: var(--skip); color: var(--bg); border-color: var(--skip); }
+textarea {
+  width: 100%; min-height: 40px; resize: vertical; font: 14px/1.4 var(--body); color: var(--fg);
+  background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px;
+}
+.meta { font: 500 11px/1.3 var(--mono); color: var(--muted); }
+.meta.stale { color: var(--fail); }
+@media (prefers-reduced-motion: no-preference) { .card { transition: border-color .2s; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div class="eyebrow">Canon A590 IS · CHDK 1.6.1 · CanonMod</div>
+    <h1>CanonMod Field Test</h1>
+    <p class="sub">Work through each check on the real camera. Tap Pass, Fail or Skip and add a note for anything odd (what you pressed, what the screen showed). Results save automatically and Claude reads them to fix what failed.</p>
+    <div class="build" id="build"></div>
+  </header>
+
+  <div class="bar" role="region" aria-label="Progress">
+    <div class="counts" id="counts"></div>
+    <div class="meter" id="meter" aria-hidden="true"></div>
+    <div class="filters" role="group" aria-label="Show">
+      <button id="f-all" data-f="all" aria-pressed="true">All</button>
+      <button id="f-todo" data-f="todo" aria-pressed="false">To do</button>
+      <button id="f-fail" data-f="fail" aria-pressed="false">Failed</button>
+    </div>
+  </div>
+  <div class="notice" id="notice" hidden></div>
+
+  <main id="groups"></main>
+</div>
+
+<script>
+const BUILD = "2026-11-26e · faster half print (CRW instead of DNG) · A/B counter fix · USB cable tool";
+
+// Each test: id, title, steps (what to do), expect (what should happen), isNew (changed in this build)
+const GROUPS = [
+  { key: "A", name: "Start-up", note: "Card locked (switch DOWN) so CHDK starts by itself.", tests: [
+    { id: "A1", title: "Switch on in camera mode", isNew: true,
+      steps: ["Slide the switch to the camera icon.", "Turn the camera on."],
+      expect: "Boot screen with the red loading bar, then the film screen with “starting in 5”. No flicker, no Canon menu." },
+    { id: "A2", title: "Switch on in playback mode", isNew: true,
+      steps: ["Slide the switch to ▶ playback.", "Turn the camera on.", "Press ◀ ▶ to browse photos.", "Slide to the camera icon."],
+      expect: "In playback: normal Canon photo viewer, ◀ ▶ browse photos, no mod screens. After sliding: boot screen, then the film screen." },
+    { id: "A3", title: "No glitchy text bottom-left", isNew: true,
+      steps: ["Watch the bottom-left corner on the film screen and while shooting."],
+      expect: "No flickering “CanonMod” / script name / “<ALT>” text. Note exactly what you see if anything." },
+    { id: "A5", title: "Date remembered, no boot flicker", isNew: true,
+      steps: ["Turn the camera off, then on.", "If Canon asks for the date, press MENU to skip it.", "Open MORE and look at DATE.", "Take a photo with the date on."],
+      expect: "No flicker while Canon's date question is up. Afterwards CanonMod starts, DATE shows ON (not SET CLOCK), and the photo has today's date." },
+    { id: "A4", title: "Countdown starts shooting", isNew: false,
+      steps: ["On the first film screen, press nothing for 5 seconds."],
+      expect: "Screen clears to live view with the film name at the top and “MENU = change film” at the bottom." },
+  ]},
+  { key: "B", name: "Film screen", note: "PRINT or MENU from shooting opens it.", tests: [
+    { id: "B1", title: "◀ ▶ change film", isNew: false,
+      steps: ["Press ▶ five times quickly, then ◀ twice."],
+      expect: "Every press moves exactly one film, no missed or double presses, no lag. Counter like “3 / 8” updates." },
+    { id: "B2", title: "Zoom lever jumps group", isNew: false,
+      steps: ["Push the zoom lever towards T, then towards W."],
+      expect: "Tab highlight jumps WARM → VIVID → … and back; film name changes to the first of that group." },
+    { id: "B3", title: "▲ ▼ change frame", isNew: false,
+      steps: ["Press ▼ through all frames: film's own, Film strip, Instax, Cinema, Stamp, Rounded, Border, Half frame, No frame."],
+      expect: "Mini picture and frame name change with each press." },
+    { id: "B4", title: "MORE page", isNew: false,
+      steps: ["Press MENU.", "Use ▲ ▼ to move between rows, ◀ ▶ to change a value.", "Press MENU to go back."],
+      expect: "Rows: Frame colour, Sticker, Date, New roll, Quit. Selected row is highlighted with ◀ ▶ around its value. MENU returns to the film screen." },
+    { id: "B5", title: "Pick a sticker and colour", isNew: false,
+      steps: ["In MORE set Sticker = HEART and Frame colour = BLUSH.", "Go back."],
+      expect: "Film screen shows “BLUSH + HEART” under the frame name." },
+  ]},
+  { key: "C", name: "Shooting", note: "The mod presses the shutter for you; Canon's menu should never appear.", tests: [
+    { id: "C1", title: "Half-press focus, full-press shot", isNew: false,
+      steps: ["Half-press the shutter and hold.", "Press fully."],
+      expect: "Focus happens on half-press (focus beep/box), photo on full press. Note any delay you notice." },
+    { id: "C2", title: "One press = one photo", isNew: false,
+      steps: ["Take 3 photos at a normal pace."],
+      expect: "Exactly 3 new photos, each with the frame. “left” counter goes down by 3." },
+    { id: "C3", title: "MENU while shooting", isNew: false,
+      steps: ["While shooting, press MENU."],
+      expect: "Mod film screen opens. Canon's own menu never appears." },
+    { id: "C4", title: "PRINT while shooting", isNew: false,
+      steps: ["While shooting, press PRINT."],
+      expect: "Mod film screen opens (not a print screen, not dropped out of the mod)." },
+    { id: "C5", title: "Zoom while shooting", isNew: false,
+      steps: ["While shooting, use the zoom lever."],
+      expect: "Lens zooms in and out." },
+    { id: "C6", title: "No leftover junk", isNew: false,
+      steps: ["Switch film screen → shooting → film screen a few times."],
+      expect: "Old menu text never stays on top of the live view." },
+    { id: "C7", title: "Flash recipe", isNew: false,
+      steps: ["Pick Party Disposable (VIVID group).", "Shoot indoors."],
+      expect: "Flash fires on every shot." },
+  ]},
+  { key: "D", name: "Playback round trip", note: "The bug reported in this round.", tests: [
+    { id: "D1", title: "Slide to playback and back", isNew: true,
+      steps: ["While shooting, slide to ▶ playback.", "Browse a few photos with ◀ ▶.", "Slide back to the camera icon.", "Take a photo."],
+      expect: "Playback works normally. After sliding back, shooting resumes with the SAME film straight away, and the photo has the frame and the film's colours." },
+    { id: "D2", title: "New film applies after playback", isNew: true,
+      steps: ["Pick Silver Mono (B&W group) and shoot one photo.", "Slide to playback, then back.", "Shoot one more."],
+      expect: "Both photos are black and white with the film-strip frame." },
+  ]},
+  { key: "E", name: "Results on the Mac", note: "Copy the photos to the Mac first, then check.", tests: [
+    { id: "E1", title: "Frames look right", isNew: false,
+      steps: ["Shoot one photo with each frame: Film strip, Instax, Cinema, Stamp, Rounded, Border."],
+      expect: "Each frame is sharp, straight and matches previews/frames_sheet.jpg." },
+    { id: "E2", title: "Frame colour", isNew: false,
+      steps: ["Look at the BLUSH frame photo."],
+      expect: "Pink-ish frame. Note how close it is (colours are estimates until CALTEST is run)." },
+    { id: "E3", title: "Sticker", isNew: false,
+      steps: ["Look at a photo with the HEART sticker."],
+      expect: "Heart at the bottom-left corner, crisp, coral with a black outline." },
+    { id: "E4", title: "Films look different", isNew: false,
+      steps: ["Compare a Bold Valley photo with a Pastel Wedding photo of the same scene."],
+      expect: "Clearly different colours / contrast (camera Custom Color settings applied)." },
+    { id: "E5", title: "Date stamp", isNew: false,
+      steps: ["Set the camera clock, turn the date on in MORE, shoot."],
+      expect: "Correct date on the photo. With the clock unset, no date and “SET CLOCK” in MORE." },
+  ]},
+  { key: "F", name: "Half frame (joined in camera)", note: "▲ ▼ to HALF FRAME on the film screen. MORE → HALF PRINT = IN CAMERA.", tests: [
+    { id: "F1", title: "A and B viewfinder", isNew: true,
+      steps: ["Choose HALF FRAME and start shooting.", "Look at the screen before each shot."],
+      expect: "Before A the RIGHT half of the screen is black (frame in the left window); before B the LEFT half is black. Top says “next 1A”, then “next 1B”." },
+    { id: "F2", title: "Camera joins A + B", isNew: true,
+      steps: ["Shoot A, then B.", "Wait. Note roughly how many seconds it takes."],
+      expect: "“HALF FRAME — joining A + B…”, then “developing the print…”, then “HALF PRINT ready”. The flash does not fire for the develop step. Write the time in the notes." },
+    { id: "F3", title: "The print on the card", isNew: true,
+      steps: ["Card in the Mac (Claude checks this)."],
+      expect: "One extra JPEG after each B: both pictures side by side on a film strip, 1A/1B edge print, sticker on the left, date on the right. No CRW_/SND_ RAW files left behind." },
+    { id: "F4", title: "Switch off between A and B", isNew: true,
+      steps: ["Shoot A.", "Turn the camera off and on.", "Back to HALF FRAME, shoot B."],
+      expect: "The camera still joins A + B into one print." },
+    { id: "F5", title: "Phone app with the print", isNew: true,
+      steps: ["Open the phone app, add the photos + CHDK/LOGS/ROLL.CSV."],
+      expect: "The finished print shows once; its A and B halves are not shown again." },
+    { id: "F6", title: "First half frame is always A", isNew: true,
+      steps: ["Take 3 normal photos (an odd number).", "Switch to HALF FRAME and shoot two halves."],
+      expect: "The top says “next 1A” first, then “next 1B”, and the two join into one print. (This was the bug: the first half came out as B.)" },
+    { id: "F7", title: "Half print speed", isNew: true,
+      steps: ["Time with your phone from pressing B until “HALF PRINT ready” shows.", "Back on the Mac, open CHDK/LOGS/CMHALF.LOG on the card (or tell Claude)."],
+      expect: "Faster than before. Write the seconds in the note; the log shows how long each shot, the join and the develop took." },
+    { id: "F8", title: "Fast half print (custom RAW module)", isNew: true,
+      steps: ["Only after tools/chdk/build_rawop.sh ran and the card was updated.", "Shoot a half-frame pair (A then B). Time from pressing B until you can shoot again.", "Look at the B photo in playback."],
+      expect: "No “joining” / “developing” screens. B itself shows both halves joined (A left, B right, one film strip), within a few seconds. If it says JOIN FAILED, note it: the phone app still joins." },
+  ]},
+  { key: "H", name: "USB cable", note: "Camera on, card inside and locked, plugged into the Mac with its USB cable. Run the commands in Terminal from the project folder.", tests: [
+    { id: "H1", title: "Connect", isNew: true,
+      steps: ["Run: python3 tools/camera_usb.py info"],
+      expect: "Prints “Connected: Canon … CHDK PTP protocol x.y” and the number of JPEGs on the card. If it says the camera is busy, close Photos / Image Capture and retry." },
+    { id: "H2", title: "Push a new build", isNew: true,
+      steps: ["Run: python3 tools/camera_usb.py push", "Run: python3 tools/camera_usb.py reboot"],
+      expect: "Every file line shows ✓ (read back and verified), clock file set. After reboot the camera restarts with CanonMod; the A/B fix (F6) works without taking the card out." },
+    { id: "H3", title: "Pull photos", isNew: true,
+      steps: ["Take 2 photos, plug back in.", "Run: python3 tools/camera_usb.py pull"],
+      expect: "Only the new photos plus ROLL.CSV land in backups/usb-<date>/ (photos already backed up are skipped)." },
+  ]},
+  { key: "G", name: "Finish", note: "", tests: [
+    { id: "G1", title: "Quit CanonMod", isNew: false,
+      steps: ["MENU → MORE → QUIT CANONMOD → SET."],
+      expect: "Mod disappears, camera works as a normal Canon (Canon menu on MENU)." },
+    { id: "G2", title: "Shot log exists", isNew: false,
+      steps: ["Card in the Mac: open CHDK/LOGS/ROLL.CSV."],
+      expect: "One line per photo with the film id (and A/B for half frames)." },
+  ]},
+];
+const ALL = GROUPS.flatMap((g) => g.tests);
+
+// ---------------------------------------------------------------- state
+const results = {};          // id -> {status, note, build, updatedAt}
+let filter = "all";
+let db = null;
+const $ = (s) => document.querySelector(s);
+
+// ---------------------------------------------------------------- render
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function buildPage() {
+  $("#build").textContent = "Build under test: " + BUILD;
+  const root = $("#groups");
+  for (const g of GROUPS) {
+    const sec = el("section", "group");
+    const h = el("h2");
+    h.append(el("span", "k", g.key), document.createTextNode(g.name));
+    sec.append(h);
+    if (g.note) sec.append(el("p", "gnote", g.note));
+    const cards = el("div", "cards");
+    for (const t of g.tests) cards.append(buildCard(t));
+    sec.append(cards);
+    root.append(sec);
+  }
+}
+
+function buildCard(t) {
+  const c = el("article", "card");
+  c.id = "t-" + t.id;
+  const head = el("div", "head");
+  head.append(el("span", "id", t.id), el("span", "title", t.title));
+  if (t.isNew) head.append(el("span", "new", "new fix"));
+  const ol = el("ol", "steps");
+  for (const s of t.steps) ol.append(el("li", null, s));
+  const ex = el("div", "expect");
+  ex.append(el("b", null, "Expect: "), document.createTextNode(t.expect));
+  const st = el("div", "st");
+  st.setAttribute("role", "group");
+  st.setAttribute("aria-label", "Result for " + t.id);
+  for (const [v, label] of [["pass", "Pass"], ["fail", "Fail"], ["skip", "Skip"]]) {
+    const b = el("button", null, label);
+    b.type = "button";
+    b.id = `b-${t.id}-${v}`;
+    b.dataset.v = v;
+    b.setAttribute("aria-pressed", "false");
+    b.addEventListener("click", () => setStatus(t.id, results[t.id]?.status === v ? null : v));
+    st.append(b);
+  }
+  const note = el("textarea");
+  note.id = "n-" + t.id;
+  note.placeholder = "Notes: what you pressed, what you saw…";
+  note.rows = 1;
+  note.addEventListener("input", () => queueNote(t.id, note.value));
+  const meta = el("div", "meta");
+  meta.id = "m-" + t.id;
+  c.append(head, ol, ex, st, note, meta);
+  return c;
+}
+
+function paintCard(id) {
+  const r = results[id] || {};
+  const c = document.getElementById("t-" + id);
+  c.dataset.status = r.status || "";
+  for (const v of ["pass", "fail", "skip"]) {
+    document.getElementById(`b-${id}-${v}`).setAttribute("aria-pressed", String(r.status === v));
+  }
+  const n = document.getElementById("n-" + id);
+  if (document.activeElement !== n && n.value !== (r.note || "")) n.value = r.note || "";
+  const m = document.getElementById("m-" + id);
+  if (r.updatedAt) {
+    const when = new Date(r.updatedAt);
+    const stale = r.build && r.build !== BUILD;
+    m.textContent = (stale ? "From an older build · " : "") + "Saved " + when.toLocaleString();
+    m.classList.toggle("stale", !!stale);
+  } else {
+    m.textContent = "";
+  }
+  applyFilter(c, r);
+}
+
+function applyFilter(card, r) {
+  const s = r.status;
+  card.hidden = (filter === "todo" && !!s) || (filter === "fail" && s !== "fail");
+}
+
+function paintSummary() {
+  const n = { pass: 0, fail: 0, skip: 0 };
+  for (const t of ALL) { const s = results[t.id]?.status; if (s) n[s] += 1; }
+  const todo = ALL.length - n.pass - n.fail - n.skip;
+  const counts = $("#counts");
+  counts.replaceChildren(
+    el("span", "pill pass", `${n.pass} pass`),
+    el("span", "pill fail", `${n.fail} fail`),
+    el("span", "pill", `${n.skip} skip`),
+    el("span", "pill", `${todo} to do`),
+  );
+  const meter = $("#meter");
+  const seg = (cls, k) => { const i = el("i", cls); i.style.width = (100 * k / ALL.length) + "%"; return i; };
+  meter.replaceChildren(seg("p", n.pass), seg("f", n.fail), seg("s", n.skip));
+}
+
+function paintAll() { for (const t of ALL) paintCard(t.id); paintSummary(); }
+
+// ---------------------------------------------------------------- saving
+const chains = {};           // one write at a time per test document
+const timers = {};
+function save(id) {
+  const r = results[id];
+  const body = { status: r.status || null, note: r.note || "", build: BUILD, updatedAt: new Date().toISOString() };
+  r.build = body.build; r.updatedAt = body.updatedAt;
+  if (!db) { try { localStorage.setItem("canonmod-results", JSON.stringify(results)); } catch (e) {} return; }
+  chains[id] = (chains[id] || Promise.resolve()).then(() =>
+    db.collection("results").doc(id).set(body).catch((e) => showNotice(
+      e && e.code === "invalid_argument" ? "You can view these results but not change them." : "Couldn't save just now. Your last change may not be stored.")));
+}
+
+function setStatus(id, status) {
+  results[id] = { ...(results[id] || {}), status };
+  paintCard(id); paintSummary();
+  save(id);
+}
+
+function queueNote(id, text) {
+  results[id] = { ...(results[id] || {}), note: text };
+  clearTimeout(timers[id]);
+  timers[id] = setTimeout(() => { save(id); paintCard(id); }, 800);
+}
+
+function showNotice(text) { const n = $("#notice"); n.textContent = text; n.hidden = false; }
+
+// ---------------------------------------------------------------- filters
+for (const b of document.querySelectorAll(".filters button")) {
+  b.addEventListener("click", () => {
+    filter = b.dataset.f;
+    for (const o of document.querySelectorAll(".filters button")) o.setAttribute("aria-pressed", String(o === b));
+    for (const t of ALL) applyFilter(document.getElementById("t-" + t.id), results[t.id] || {});
+  });
+}
+
+// ---------------------------------------------------------------- boot
+buildPage();
+paintAll();
+(async () => {
+  db = window.claude ? await window.claude.use("db") : null;
+  if (!db) {
+    try { Object.assign(results, JSON.parse(localStorage.getItem("canonmod-results") || "{}")); } catch (e) {}
+    paintAll();
+    showNotice("Results are only kept in this browser here. Open the page in Claude, signed in, so Claude can read them.");
+    return;
+  }
+  const loading = setTimeout(() => showNotice("Can't reach the saved results yet. Changes you make will save when the connection is back."), 10000);
+  db.collection("results").onSnapshot((snap) => {
+    if (!snap.metadata.fromCache) { clearTimeout(loading); $("#notice").hidden = true; }
+    for (const d of snap.docs) {
+      const v = d.data();
+      if (!ALL.some((t) => t.id === d.id)) continue;
+      results[d.id] = { status: v.status || null, note: typeof v.note === "string" ? v.note : "", build: v.build, updatedAt: v.updatedAt };
+    }
+    paintAll();
+  }, (e) => { clearTimeout(loading); showNotice("Saved results are unavailable right now."); });
+})();
+</script>

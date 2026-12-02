@@ -1,0 +1,9 @@
+{
+  "name": "CanonMod Lab",
+  "short_name": "CanonMod",
+  "start_url": ".",
+  "display": "standalone",
+  "background_color": "#141210",
+  "theme_color": "#141210",
+  "icons": []
+}

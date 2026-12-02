@@ -1,0 +1,16 @@
+<!doctype html>
+<!-- Browser check for the half-frame print: open via a local server at the repo root,
+     e.g. python3 -m http.server, then /test/half_pair.html -->
+<html><body style="margin:0;background:#222">
+<script>window.onerror=(m)=>{document.title="ERR "+m};window.addEventListener("unhandledrejection",(e)=>{document.title="ERR "+e.reason});</script>
+<script type="module">
+import { loadPhoto, renderHalfPair } from '../app/js/render.js';
+const recipes = (await (await fetch('../app/recipes.json')).json()).recipes;
+const get = async (u) => { const b = await (await fetch(u)).blob(); return new File([b], u.split('/').pop(), { type: 'image/jpeg', lastModified: Date.now() }); };
+const a = await loadPhoto(await get('../previews/half_12A.jpg'));
+const b = await loadPhoto(await get('../previews/half_12B.jpg'));
+const recipe = recipes.find((r) => r.id === 'golden');
+const c = renderHalfPair(a, b, recipe, { maxEdge: 1400, frame: 'black-film' });
+c.style.width = '100%'; document.body.append(c);
+document.title = `ok ${c.width}x${c.height}`;
+</script></body></html>

@@ -1,0 +1,12 @@
+{
+  "name": "canonmod",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/app.test.mjs && node test/lua_order.mjs && node test/camera_sim.mjs && python3 test/test_colors.py",
+    "preview": "python3 tools/preview_frame.py"
+  },
+  "devDependencies": {
+    "fengari": "0.1.4"
+  }
+}

@@ -1,0 +1,159 @@
+--- raw_merge.orig.c	2026-11-26 17:41:42
++++ raw_merge.c	2026-11-30 10:31:23
+@@ -310,8 +310,148 @@
+     return 1;
+ }
+ 
++// ---------------------------------------------------------------- CanonMod paste
++// Copy a rectangle of a CHDK raw file (.CRW, same packed layout as the sensor
++// buffer) straight into the raw buffer of the shot being processed. Used from
++// the script raw hook to join half frames: shot B pastes A's half into itself,
++// so B's own JPEG is the finished print (no merge files, no develop shot).
++//
++// Reached through the existing Lua API (no change to lua.flt):
++//   raw_merge_start(0)
++//   raw_merge_add_file("*PASTE*|A/DCIM/125CANON/CRW_0045.CRW|x|y|w|h")
++//   raw_merge_end()
++//   raw_merge_add_file("*PASTE*?")   -> true only with this build (feature test)
++// x and w must be multiples of the packing group (8 pixels for 10/14 bit,
++// 4 for 12 bit); y/h are whole rows. Only call it inside the raw hook.
++#define PASTE_TAG     "*PASTE*"
++#define PASTE_TAG_LEN 7
++#define PASTE_CHUNK   16                    // rows per read() (16 x 4170 = 66KB on the A590)
++
++static int paste_uint(const char **p, unsigned *out)
++{
++    const char *s = *p;
++    unsigned v = 0;
++    int n = 0;
++    while (*s >= '0' && *s <= '9' && n < 9) { v = v * 10 + (unsigned)(*s - '0'); s++; n++; }
++    if (n == 0) return 0;
++    *out = v;
++    *p = s;
++    return 1;
++}
++
++static int raw_paste(const char *spec)           // spec = "|path|x|y|w|h"
++{
++    char path[100];
++    const char *s = spec, *bar;
++    unsigned x, y, w, h;
++
++    if (*s++ != '|') return 0;
++    bar = strchr(s, '|');
++    if (!bar || bar == s || (bar - s) >= (int)sizeof(path)) return 0;
++    memcpy(path, s, bar - s);
++    path[bar - s] = 0;
++    s = bar + 1;
++    if (!paste_uint(&s, &x) || *s++ != '|' || !paste_uint(&s, &y) || *s++ != '|' ||
++        !paste_uint(&s, &w) || *s++ != '|' || !paste_uint(&s, &h) || *s != 0)
++        return 0;
++
++    unsigned bpp    = camera_sensor.bits_per_pixel;
++    unsigned group  = (bpp == 12) ? 4 : 8;      // pixels per packed group
++    unsigned gbytes = group * bpp / 8;          // 10, 6 or 14 bytes per group
++    unsigned rowlen = camera_sensor.raw_rowlen;
++    if (bpp != 10 && bpp != 12 && bpp != 14) return 0;
++    if (w == 0 || h == 0 || (x % group) || (w % group)) return 0;
++    if (x + w > (unsigned)camera_sensor.raw_rowpix || y + h > (unsigned)camera_sensor.raw_rows) return 0;
++
++    // CRW only: exactly one sensor buffer. DNG has a header and reversed bytes.
++    struct stat st;
++    if (stat(path, &st) != 0 || st.st_size != camera_sensor.raw_size) return 0;
++
++    char *dst = get_raw_image_addr();           // same buffer rawop.set_pixel paints
++    if (!dst) return 0;
++
++    unsigned xoff = (x / group) * gbytes;
++    unsigned xlen = (w / group) * gbytes;
++    unsigned chunk = PASTE_CHUNK;
++    unsigned char *tmp = malloc(rowlen * chunk);
++    if (!tmp) { chunk = 1; tmp = malloc(rowlen); }
++    if (!tmp) return 0;
++
++    // open/lseek/read: the same calls CHDK's own RAW develop uses inside the shot
++    int fd = open(path, O_RDONLY, 0777);
++    if (fd < 0) { free(tmp); return 0; }
++
++    int ok = (lseek(fd, (long)(y * rowlen), SEEK_SET) == (int)(y * rowlen));
++    unsigned done = 0, k;
++    started();
++    while (ok && done < h) {
++        unsigned n = h - done;
++        if (n > chunk) n = chunk;
++        if (read(fd, tmp, n * rowlen) != (int)(n * rowlen)) { ok = 0; break; }
++        for (k = 0; k < n; k++)
++            memcpy(dst + (y + done + k) * rowlen + xoff, tmp + k * rowlen + xoff, xlen);
++        done += n;
++    }
++    finished();
++    close(fd);
++    free(tmp);
++    return ok;
++}
++
++// ---------------------------------------------------------------- CanonMod screen picture
++// Draw a full-screen picture on the CHDK overlay in one go (the boot screen):
++//   raw_merge_add_file("*SCREEN*|A/CHDK/DATA/BOOT.BIN")  -> true when drawn
++//   raw_merge_add_file("*SCREEN*?")                       -> true only with this build
++// The file is width x height bytes, row by row, each byte a palette entry of
++// the camera's screen (0 = leave the pixel alone). Rows are drawn as runs of
++// one colour with draw_hline (both screen buffers, clipped to the screen).
++#define SCREEN_TAG     "*SCREEN*"
++#define SCREEN_TAG_LEN 8
++#define SCREEN_MAXW    720
++
++static int screen_picture(const char *spec)      // spec = "|path"
++{
++    if (*spec++ != '|' || !*spec) return 0;
++    int w = camera_screen.width, h = camera_screen.height;
++    if (w <= 0 || w > SCREEN_MAXW || h <= 0) return 0;
++    struct stat st;
++    if (stat(spec, &st) != 0 || st.st_size != w * h) return 0;
++    unsigned char *row = malloc(w);
++    if (!row) return 0;
++    int fd = open(spec, O_RDONLY, 0777);
++    if (fd < 0) { free(row); return 0; }
++    int y, ok = 1;
++    for (y = 0; y < h && ok; y++) {
++        if (read(fd, row, w) != w) { ok = 0; break; }
++        int x = 0;
++        while (x < w) {
++            int s = x;
++            unsigned char c = row[x];
++            while (x < w && row[x] == c) x++;
++            if (c) draw_hline(s, y, x - s, c);
++        }
++    }
++    close(fd);
++    free(row);
++    return ok;
++}
++
+ int raw_merge_add_file(const char * filename)
+ {
++    if (filename && strncmp(filename, SCREEN_TAG, SCREEN_TAG_LEN) == 0)
++    {
++        const char *spec = filename + SCREEN_TAG_LEN;
++        if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
++        return screen_picture(spec);
++    }
++    if (filename && strncmp(filename, PASTE_TAG, PASTE_TAG_LEN) == 0)
++    {
++        const char *spec = filename + PASTE_TAG_LEN;
++        if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
++        if (!running) return 0;                           // only between start and end
++        return raw_paste(spec);
++    }
++
+     unsigned src,i,j;
+     FILE *fbrawin=NULL,*fbrawout,*fcraw;
+     struct stat st;
+@@ -425,6 +565,7 @@
+     {
+         free(rawrow);
+         free(row);
++        running = 0;                    // CanonMod: paste-only sessions end here too
+         return;
+     } 
+ 

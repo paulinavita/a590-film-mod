@@ -1,0 +1,26 @@
+# dependencies and build output
+node_modules/
+__pycache__/
+*.pyc
+.DS_Store
+# CHDK source, ARM compiler, chdkptp build (1.7 GB, rebuilt by the scripts)
+tools/chdk/build/
+# wrapper written by build_chdkptp.sh (points at the local build)
+tools/chdk/chdkptp
+
+# private: card backups, real photos, generated previews of real photos
+backups/
+previews/
+
+# third-party reference images (aim photos for the film recipes)
+recipes/aim_*/
+recipes/sources/
+
+# personal wedding artwork (couple's frames and boot picture source)
+frame/
+app/frames/
+
+# wedding-derived data (built from the private artwork above)
+sdcard/CHDK/DATA/BOOT.BIN
+sdcard/CHDK/DATA/BOOTR.BIN
+sdcard/CHDK/DATA/FRM/

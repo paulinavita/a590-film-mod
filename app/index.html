@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#141210">
+  <title>CanonMod Lab</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <header>
+    <h1>CanonMod <span>Lab</span></h1>
+    <p class="muted">Develop your A590 shots: recipe, film look, frame, date stamp.</p>
+  </header>
+
+  <main>
+    <section class="step">
+      <label class="big-btn">
+        ＋ Add photos
+        <input id="files" type="file" multiple accept="image/jpeg,.jpg,.jpeg,.csv,text/csv" hidden>
+      </label>
+      <p class="hint">Tip: also pick <code>CHDK/LOGS/ROLL.CSV</code> from the SD card and each photo gets the recipe you chose on the camera.</p>
+    </section>
+
+    <section class="step">
+      <h2>Recipe</h2>
+      <div id="recipes" class="chips"></div>
+    </section>
+
+    <section class="step options">
+      <label>Frame
+        <select id="frame"><option value="recipe">from recipe (none if framed in camera)</option></select>
+      </label>
+      <label>Date stamp
+        <select id="date">
+          <option value="recipe">from recipe (none if dated in camera)</option>
+          <option value="on">on</option>
+          <option value="off">off</option>
+        </select>
+      </label>
+      <label>Date for photos with no real date
+        <input id="fixedDate" type="date">
+      </label>
+      <label>Caption
+        <input id="caption" type="text" placeholder="recipe name" maxlength="40">
+      </label>
+      <label class="check">
+        <input id="pairAll" type="checkbox"> Pair every 2 photos as a half frame
+      </label>
+      <label>Save size
+        <select id="size">
+          <option value="2048" selected>2048 px (phone)</option>
+          <option value="3264">full 8 MP</option>
+          <option value="1080">1080 px (stories)</option>
+        </select>
+      </label>
+    </section>
+
+    <p id="status" class="muted" aria-live="polite"></p>
+    <p id="empty" class="empty">No photos yet. Plug in the camera or SD card and add some.</p>
+    <div id="grid" class="grid"></div>
+  </main>
+
+  <footer class="bar">
+    <button id="clear" class="ghost">Clear</button>
+    <button id="saveAll" disabled>Save all</button>
+  </footer>
+
+  <dialog id="preview">
+    <div class="dlg-head">
+      <strong id="previewTitle"></strong>
+      <button id="closePreview" class="ghost" aria-label="Close">✕</button>
+    </div>
+    <div id="previewImg"></div>
+    <button id="saveOne">Save this one</button>
+  </dialog>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

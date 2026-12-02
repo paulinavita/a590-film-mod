@@ -1,0 +1,93 @@
+{
+  "_readme": "Frame colours for the in-camera frames. 'rgb' = what you want to SEE in the photo (sRGB hex). tools/colors.py works out the raw values to paint (estimated, or measured with CALTEST). Keep names short (camera screen) and A-Z only.",
+  "colors": [
+    {
+      "name": "WHITE",
+      "rgb": "#FFFFFF"
+    },
+    {
+      "name": "BLACK",
+      "rgb": "#000000"
+    },
+    {
+      "name": "CREAM",
+      "rgb": "#F3E9D2"
+    },
+    {
+      "name": "BLUSH",
+      "rgb": "#F2C4CE"
+    },
+    {
+      "name": "SAGE",
+      "rgb": "#A3B18A"
+    },
+    {
+      "name": "SKY",
+      "rgb": "#9CC9E8"
+    },
+    {
+      "name": "LAVENDER",
+      "rgb": "#C3B1E1"
+    },
+    {
+      "name": "BUTTER",
+      "rgb": "#F6E27F"
+    },
+    {
+      "name": "CORAL",
+      "rgb": "#F08A6C"
+    },
+    {
+      "name": "MUSTARD",
+      "rgb": "#D9A52B"
+    },
+    {
+      "name": "FOREST",
+      "rgb": "#2F4F3A"
+    },
+    {
+      "name": "NAVY",
+      "rgb": "#1F2F55"
+    },
+    {
+      "name": "BURGUNDY",
+      "rgb": "#6D1A2E"
+    },
+    {
+      "name": "RED",
+      "rgb": "#C8202F"
+    },
+    {
+      "name": "GREEN",
+      "rgb": "#1E7B3C"
+    },
+    {
+      "name": "BLUE",
+      "rgb": "#2B4FA2"
+    },
+    {
+      "name": "GOLD",
+      "rgb": "#E9B526"
+    },
+    {
+      "name": "LEMON",
+      "rgb": "#E6DF4C"
+    },
+    {
+      "name": "UMBER",
+      "rgb": "#4A2A14"
+    },
+    {
+      "name": "CSEDGE",
+      "rgb": "#FFB95D",
+      "hidden": true,
+      "note": "CineStill edge print: paints so it comes out (230,223,76)-ish after the CineStill curve"
+    },
+    {
+      "name": "CSRIM",
+      "rgb": "#7A4632",
+      "hidden": true,
+      "note": "CineStill sprocket-hole rim: comes out dark rust (75,40,18) after the curve"
+    }
+  ]
+}

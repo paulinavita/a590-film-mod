@@ -24,3 +24,6 @@ app/frames/
 sdcard/CHDK/DATA/BOOT.BIN
 sdcard/CHDK/DATA/BOOTR.BIN
 sdcard/CHDK/DATA/FRM/
+
+# other sessions' isolated checkouts
+.claude/worktrees/

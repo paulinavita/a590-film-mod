@@ -1,5 +1,5 @@
 // Offline cache so the app works at the wedding with no signal.
-const CACHE = 'canonmod-v3';
+const CACHE = 'canonmod-v4';
 const FILES = [
   './', 'index.html', 'css/style.css', 'recipes.json', 'manifest.webmanifest',
   'js/main.js', 'js/render.js', 'js/film.js', 'js/exif.js', 'js/roll.js',

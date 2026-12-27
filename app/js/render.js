@@ -103,6 +103,9 @@ function drawDateAt(ctx, x, y, size, text) {
   ctx.restore();
 }
 
+// looks whose frame only the camera can paint (receipt, photo strip, viewfinder) are not in
+// this list: the app does not offer them, photos shot with them arrive already framed
+export const canFrame = (kind) => !kind || FRAMES.includes(kind);
 export const FRAMES = ['none', 'thin-white', 'white-bars', 'cinestill', 'polaroid', 'black-film', 'rounded', 'cinema', 'wedding', 'wedding-simple'];
 
 // full-picture art frames (made by tools/frame_art.py --app): the photo shows

@@ -147,7 +147,8 @@ local st = { recipe = 1, roll = 1, shot = 0, date = DATE_DEFAULT,
 -- The film, frame colour and sticker are ALSO saved by name (NAMES_FILE): list
 -- positions shift when the shelf, the colours or the stickers change, names do not.
 local NAMES_FILE = "A/CHDK/DATA/CMNAMES.TXT"
-local saved_names = nil        -- read at start: { FILM = id, PAPER = name, STICKER = name }
+local saved_names = nil        -- read at start: { FILM = id, PAPER = name, STICKER = name, PAIR = frame }
+local pair_style = nil         -- the two-photo frame (half, receipt, strip) the waiting A was shot for
 local function load_state()
   local fh = io.open(STATE_FILE, "r")
   if not fh then return end
@@ -188,6 +189,7 @@ local function load_state()
       local i = find(recipes, saved_names.FILM, "id"); if i > 0 then st.recipe = i end
     end
     if saved_names.PAPER then st.paper = find(colors.model, saved_names.PAPER, "name") end
+    if saved_names.PAIR and saved_names.PAIR ~= "" then pair_style = saved_names.PAIR end
     if saved_names.STICKER then st.sticker = find(STICKERS, saved_names.STICKER) end
   end
 end
@@ -206,7 +208,8 @@ local function save_state()
   if nf then
     nf:write("FILM=", recipes[st.recipe] and recipes[st.recipe].id or "", "\n",
              "PAPER=", (st.paper >= 1 and pal[st.paper]) and pal[st.paper].name or "DEFAULT", "\n",
-             "STICKER=", STICKERS[st.sticker] or "NONE", "\n")
+             "STICKER=", STICKERS[st.sticker] or "NONE", "\n",
+             "PAIR=", st.hwait == 1 and pair_style or "", "\n")
     nf:close()
   end
 end
@@ -1357,7 +1360,7 @@ local function on_shot(file_no, log_as)
   local letter = nil
   if is_half() then local _; _, letter = half_pos() end
   st.shot = st.shot + 1
-  if letter == "A" then st.hwait = 1; st.hpair = st.hpair + 1
+  if letter == "A" then st.hwait = 1; st.hpair = st.hpair + 1; pair_style = frame_style()
   elseif letter == "B" then st.hwait = 0 end
   log_shot(file_no, log_as or letter)
   save_state()
@@ -1851,6 +1854,11 @@ while true do
       screen = "shoot"
     end                                  -- "playback": loop around and wait
   else
+    -- a waiting A only pairs with a B of the same two-photo frame. Checked here and not on
+    -- the shelf, so scrolling past Receipt or Photo Strip does not lose a waiting half
+    if st.hwait == 1 and pair_style and is_half() and frame_style() ~= pair_style then
+      st.hwait, st.hpair = 0, 0
+    end
     apply_recipe()                       -- every time shooting (re)starts, incl. after playback
     if RAW_STAMP and not get_raw_support() then popup("USE P MODE", "frames need P mode", RED, 1500) end
     if shooting_loop() == "menu" then screen = "film" end

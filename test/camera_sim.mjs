@@ -99,6 +99,17 @@ if (PRESS) {
     ['sun', 'tap', 'half', 'dark', 'tap', 'noflash', 'tap', 'nofocus', 'tap', 'half', 'menu']);
 }
 
+// CM_PAIR=1: a waiting half A, then the Receipt look (HALF FRAME still on in MORE): Receipt
+// starts its own pair. CM_PAIR=scroll: only scrolling past Receipt keeps the waiting half.
+const PAIR = process.env.CM_PAIR === '1' || process.env.CM_PAIR === 'scroll';
+if (PAIR) {
+  const halfOn = ['menu', 'down', 'down', 'down', 'down', 'set', 'menu', 'set'];
+  const away = ['zoom_out', 'zoom_out'];                      // boot film -> WARM -> WED (Receipt)
+  const back = process.env.CM_PAIR === 'scroll' ? ['zoom_in', 'zoom_in'] : [];
+  filmVisits.splice(0, filmVisits.length, [], halfOn, [...away, ...back, 'set'], ['menu', 'up', 'set']);
+  shootVisits.splice(0, shootVisits.length, ['menu'], ['shoot', 'menu'], back.length ? ['shoot', 'menu'] : ['shoot', 'shoot', 'menu']);
+}
+
 // CM_STAMP=1: the STAMP frame. DOWN x3 from the film's own frame (film strip skipped:
 // INSTAX, CINEMA, STAMP), SET; shoot twice; quit. With CM_PASTE=1 (the CanonMod module) the
 // stamp is one smooth *TINT* overlay per shot; without it, the Lua rectangle stamp.
@@ -576,6 +587,14 @@ check(osdAtFilm.length > 0 && osdAtFilm.every((v) => v === 0) && config[2001] ==
 if (SAVED) {
   const nm = files['A/CHDK/DATA/CMNAMES.TXT'] || '';
   check(/^FILM=\S+/m.test(nm), `card used before: starts, and writes the names file (${JSON.stringify(nm)})`);
+}
+if (PAIR) {
+  const rows = (files['A/CHDK/LOGS/ROLL.CSV'] || '').trim().split('\n').slice(1).map((l) => l.split(',')[4]).filter((x) => x !== 'P').join();
+  const styles = log.filter((l) => l.startsWith('print: stamp style=')).map((l) => /style=(\w+)/.exec(l)[1]).join();
+  if (process.env.CM_PAIR === 'scroll') check(rows === 'A,B' && styles === 'half,half', `scrolling past Receipt keeps the waiting half (${rows}; ${styles})`);
+  else check(rows === 'A,A,B' && styles === 'half,receipt,receipt', `Receipt starts its own pair, not joined to the old half (${rows}; ${styles})`);
+  check(log.includes('print: CanonMod stopped.'), 'QUIT works');
+  process.exit(failed ? 1 : 0);
 }
 if (PRESS) {
   const hl = (files['A/CHDK/LOGS/CMHALF.LOG'] || '').split('\n');

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { applyFilm, buildLuts, leakAmount } from '../app/js/film.js';
 import { readExifDate, parseExifDateString, formatStamp, plausibleDate } from '../app/js/exif.js';
 import { parseRollCsv, fileNumber, pairHalves } from '../app/js/roll.js';
-import { halfSlice } from '../app/js/render.js';
+import { halfSlice, canFrame, FRAMES } from '../app/js/render.js';
 
 const recipes = JSON.parse(readFileSync(new URL('../recipes/recipes.json', import.meta.url))).recipes;
 
@@ -18,6 +18,13 @@ function makeImg(w, h, fn) {
   return { data, width: w, height: h };
 }
 const gradient = () => makeImg(64, 48, (x, y) => [x * 4, y * 5, 128]);
+
+test('the app offers only looks whose frame it can draw', () => {
+  const app = JSON.parse(readFileSync(new URL('../app/recipes.json', import.meta.url))).recipes;
+  const hidden = app.filter((r) => !canFrame(r.frame)).map((r) => r.id);
+  assert.deepEqual(hidden, ['receipt', 'photostrip', 'viewfinder']);
+  assert.ok(app.filter((r) => canFrame(r.frame)).every((r) => FRAMES.includes(r.frame)));
+});
 
 test('fade lifts pure black and lowers pure white', () => {
   const [r] = buildLuts({ fade: 0.2 });

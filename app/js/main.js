@@ -1,4 +1,4 @@
-import { loadPhoto, renderPhoto, renderHalfPair, canvasToJpeg, FRAMES, loadFrameArt } from './render.js';
+import { loadPhoto, renderPhoto, renderHalfPair, canvasToJpeg, FRAMES, canFrame, loadFrameArt } from './render.js';
 import { parseRollCsv, fileNumber, pairHalves } from './roll.js';
 
 const $ = (s) => document.querySelector(s);
@@ -57,7 +57,7 @@ function renderChips() {
   el.innerHTML = '';
   const chips = [];
   if (state.roll) chips.push({ id: 'camera', name: '📷 As shot on camera' });
-  chips.push(...state.recipes);
+  chips.push(...state.recipes.filter((r) => canFrame(r.frame)));   // camera-only looks can't be added here
   if (state.choice === 'camera' && !state.roll) state.choice = state.recipes[0]?.id;
   for (const r of chips) {
     const b = document.createElement('button');

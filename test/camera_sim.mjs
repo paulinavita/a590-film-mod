@@ -87,6 +87,18 @@ if (RECEIPT) {
   shootVisits.splice(0, shootVisits.length, ['menu'], ['shoot', 'shoot', 'menu']);
 }
 
+// CM_PRESS=1: one normal press always takes the picture. The guest's finger goes through
+// half-press first (as on the real button) and lets go while the camera is still busy.
+//   tap = half, then full, then let go    half = half-press only, let go (no photo)
+// Films: an auto-flash one in the sun, the same in the dark, one with no focus lock, and
+// the forced-flash boot film (party) in the sun: always waits for its flash.
+const PRESS = process.env.CM_PRESS === '1';
+if (PRESS) {
+  filmVisits.splice(0, filmVisits.length, [], ['right', 'set'], ['menu', 'up', 'set']);
+  shootVisits.splice(0, shootVisits.length, ['sun', 'tap', 'menu'],
+    ['sun', 'tap', 'half', 'dark', 'tap', 'noflash', 'tap', 'nofocus', 'tap', 'half', 'menu']);
+}
+
 // CM_STAMP=1: the STAMP frame. DOWN x3 from the film's own frame (film strip skipped:
 // INSTAX, CINEMA, STAMP), SET; shoot twice; quit. With CM_PASTE=1 (the CanonMod module) the
 // stamp is one smooth *TINT* overlay per shot; without it, the Lua rectangle stamp.
@@ -140,6 +152,7 @@ const jpgs = new Set();               // JPEGs on the card (listed too, so the m
 const card = new Set();               // file names in DIR (RAW files only; JPEGs aren't listed here)
 let rawOn = 0, mergeFiles = [], mergeOpen = false, developPath = null, developShots = 0;
 const flashHistory = [];
+let light = 'dark', finger = [];      // CM_PRESS: metered light; how the finger moves, one step per sleep
 const log = [];
 let alt = true, exp = 4;
 let clicks = [], lastKey = 'no_key';
@@ -161,6 +174,12 @@ function nextShootAction() {
   if (!plan || phys.size) return;
   const a = plan.shift();
   if (a === 'shoot') { phys = new Set(['shoot_half', 'shoot_full']); log.push('user presses shutter'); }
+  else if (a === 'tap' || a === 'half') {
+    // seen first at half-press; the full press comes 60 ms later and lasts 100 ms
+    phys = new Set(['shoot_half']); log.push(`user ${a === 'tap' ? 'taps the shutter' : 'half-presses and lets go'} (${light})`);
+    finger = a === 'tap' ? [{ at: tick + 60, down: ['shoot_half', 'shoot_full'] }, { at: tick + 160, down: [] }] : [{ at: tick + 160, down: [] }];
+  }
+  else if (['sun', 'dark', 'noflash', 'nofocus'].includes(a)) { light = a; flashCharge = a === 'dark' ? 20 : 0; nextShootAction(); }
   else if (a === 'dropalt') { alt = false; log.push('camera drops out of ALT mode'); nextShootAction(); }
   else if (a === 'menu') { phys = new Set(['menu']); log.push('user presses MENU while shooting'); }
   else if (a === 'playback') { mode = false; playbackSleeps = 40; log.push('user slides to PLAYBACK'); }
@@ -296,23 +315,30 @@ fn('raw_merge_end', () => {
 let isoMode = null;
 fn('set_iso_mode', () => { isoMode = num(1); log.push('iso mode ' + isoMode); return 0; });
 fn('set_raw_develop', () => { developPath = str(1); log.push('develop armed: ' + developPath.split('/').pop()); return 0; });
-fn('get_prop', () => ret(1));
+// 262 = the metered shutter speed (APEX, 96 per stop): 1/500 s in the sun, 1/60 s when it wants flash
+fn('get_prop', () => ret(num(1) === 262 ? (light === 'sun' ? 861 : 567) : 1));
 // like the A590 (tested over USB): only reports ready while half-pressed
-fn('get_flash_ready', () => ret(!virt.has('shoot_half') ? 0 : flashCharge > 0 ? (flashCharge--, 0) : 1));
+fn('get_flash_ready', () => ret(!virt.has('shoot_half') || (PRESS && light !== 'dark' && propsSet[143] === 0) ? 0 : flashCharge > 0 ? (flashCharge--, 0) : 1));
 fn('print', () => { const t = str(1); log.push(t.startsWith('half label') || t.startsWith('date stamp') ? t : 'print: ' + t); return 0; });
+let tick = 0;
 let gap = 0;                          // a human needs a moment between presses
 fn('sleep', () => {
+  tick += num(1) || 0;                          // time passes
+  if (PRESS && finger.length) {
+    physSeen = false;
+    while (finger.length && tick >= finger[0].at) phys = new Set(finger.shift().down);
+    if (!finger.length) gap = 25;
+  }
   if (physSeen) { phys.clear(); physSeen = false; gap = 25; }   // the user lets go
   if (!mode) {                                  // in playback: user slides back after a while
     if (--playbackSleeps <= 0) { mode = true; flashCharge = 20; gap = 25; log.push('user slides to CAMERA'); }   // then a human pause
     return 0;
   }
   if (gap > 0) gap -= 1;
-  else if (plan && !phys.size) nextShootAction();
+  else if (plan && !phys.size && !virt.has('shoot_half')) nextShootAction();   // (waits for the shot to finish)
   if (++idle > 200000) return bail('simulation stuck (endless loop?)');
   return 0;
 });
-let tick = 0;
 fn('get_vbatt', () => ret(2450));
 // CHDK curves (film tone): user had curves OFF with some old file before CanonMod
 let curveState = 0, curveFile = 'A/CHDK/CURVES/MINE.CVF';
@@ -375,7 +401,7 @@ fn('release', () => {
   }
   return 0;
 });
-fn('get_shooting', () => ret(virt.has('shoot_half')));
+fn('get_shooting', () => ret(light !== 'nofocus' && virt.has('shoot_half')));
 fn('get_time', () => ret(clock[str(1)] ?? 0));
 fn('set_clock', () => {
   setClockArgs = [1, 2, 3, 4, 5, 6].map(num);
@@ -483,7 +509,7 @@ package.preload["cmframe"]  = function()
   return M
 end
 package.preload["cmcolor"]  = function() return (function() ${read('../sdcard/CHDK/LUALIB/CMCOLOR.LUA')} end)() end
-package.preload["propcase"] = function() return { FLASH_MODE = 143, WB_MODE = 268, MY_COLORS = 184,
+package.preload["propcase"] = function() return { FLASH_MODE = 143, TV = 262, WB_MODE = 268, MY_COLORS = 184,
   CUSTOM_CONTRAST = 59, CUSTOM_SATURATION = 55, CUSTOM_SHARPNESS = 225, CUSTOM_RED = 177,
   CUSTOM_GREEN = 176, CUSTOM_BLUE = 175, CUSTOM_SKIN_TONE = 178 } end
 a, b, c, d, e, f, g, h = 1, 2, 1, 1, 3, 1, 0, 5   -- b: the old Disposable roll (27): must do nothing
@@ -550,6 +576,26 @@ check(osdAtFilm.length > 0 && osdAtFilm.every((v) => v === 0) && config[2001] ==
 if (SAVED) {
   const nm = files['A/CHDK/DATA/CMNAMES.TXT'] || '';
   check(/^FILM=\S+/m.test(nm), `card used before: starts, and writes the names file (${JSON.stringify(nm)})`);
+}
+if (PRESS) {
+  const hl = (files['A/CHDK/LOGS/CMHALF.LOG'] || '').split('\n');
+  const fl = hl.filter((l) => l.startsWith('flash '));
+  const missed = hl.filter((l) => l.startsWith('missed '));
+  const taps = log.filter((l) => l.startsWith('user taps')).length, shots = log.filter((l) => l.startsWith('shot ')).length;
+  const wait = (l) => +(/wait=(\d+)ms/.exec(l) || [])[1];
+  const after = (l) => log.slice(log.indexOf(l) + 1).find((x) => x.startsWith('shot ') || x.startsWith('user '));
+  check(taps === 5 && shots === 5, `one press = one photo, in any light (${taps} taps, ${shots} photos)`);
+  check(log.filter((l) => l.startsWith('user half-presses')).every((l) => !(after(l) || '').startsWith('shot ')) && missed.length === 2 &&
+    missed.some((l) => /let go at half-press .*full=false/.test(l)) && missed.some((l) => l.includes('no focus or exposure')),
+    `half-press alone: no photo, and the log says why (${JSON.stringify(missed)})`);
+  check(fl[0].includes('film=party ') && /ready=true/.test(fl[0]) && wait(fl[0]) > 0, `forced flash in the sun still waits for its flash (${fl[0]})`);
+  check(/ready=not-needed wait=0ms tv=861/.test(fl[1]), `auto flash in the sun: no flash wait at all (${fl[1]})`);
+  check(/ready=true/.test(fl[3]) && wait(fl[3]) > 0, `auto flash in the dark: waits until charged (${fl[3]})`);
+  check(/ready=false/.test(fl[4]) && wait(fl[4]) >= 8000, `flash never ready: gives up after 8 s and still shoots (${fl[4]})`);
+  check(hl.some((l) => l.startsWith('no focus or exposure after 3 s: shooting anyway')), 'no focus lock: a full press shoots anyway');
+  check(log.includes('print: CanonMod stopped.'), 'QUIT works');
+  console.log(failed ? `\n${failed} check(s) failed` : '\nall one-press checks passed');
+  process.exit(failed ? 1 : 0);
 }
 if (DOUBLE_CINE) {
   const stamps = log.filter((l) => l.startsWith('print: stamp style='));

@@ -1553,9 +1553,68 @@ local function develop_half_print(apath, bpath, tx)
   return done
 end
 
+-- A full press is a shot from the moment it is seen, even if the guest lets go while
+-- the camera focuses or the flash charges: every wait in take_photo polls this.
+local full_seen = false
+local function saw_full()
+  if is_pressed("shoot_full") then full_seen = true end
+  return full_seen
+end
+local function sleep_watching(ms)                    -- sleep() that still notices a full press
+  local t0 = get_tick_count()
+  while get_tick_count() - t0 < ms do saw_full(); sleep(10) end
+end
+
+-- why a press gave no photo: A/CHDK/LOGS/CMHALF.LOG
+local function log_missed(why, t0)
+  half_log(string.format("missed film=%s: %s after %dms full=%s", recipes[st.recipe].id, why,
+    get_tick_count() - t0, tostring(full_seen)))
+end
+
+-- Auto flash in good light: Canon won't fire, and then never says "flash ready" either
+-- (97 of 279 presses on the 2026-12 card waited out the whole 8 s). It meters at half-press
+-- and picks 1/60 s when it wants the flash (all 42 auto-flash photos checked), faster when
+-- it doesn't. So a shutter speed above 1/85 s = no flash to wait for. APEX: 96 per stop.
+local TV_NO_FLASH = 615
+local function metered_tv() return props.TV and get_prop(props.TV) or 0 end
+
+-- Waits for the flash if this shot needs it. Half-press must be held: the A590 only
+-- reports "flash ready" then (tested over USB 2026-11-29).
+local function wait_flash(fm)
+  local fwait, fready, tv = 0, true, metered_tv()
+  local bright = fm == 0 and tv >= TV_NO_FLASH
+  if fm ~= 2 and not bright then
+    local okr, r = pcall(get_flash_ready)
+    fready = okr and (r == true or r == 1)
+    if okr and not fready then
+      text_c(SH - 22, " FLASH CHARGING... ", BLACK, YELLOW, 1)
+      local t0 = get_tick_count()
+      while get_tick_count() - t0 < 8000 do
+        saw_full()
+        local _, rr = pcall(get_flash_ready)
+        if rr == true or rr == 1 then fready = true; break end
+        sleep(50)
+      end
+      fwait = get_tick_count() - t0
+    end
+    -- the A590 says "ready" on a partial charge: the first flash right after switching
+    -- into camera mode came out weak (field test 2026-11-29), so give it 4 s in all
+    local left = 4000 - (get_tick_count() - shoot_since)
+    if left > 0 then
+      text_c(SH - 22, " FLASH CHARGING... ", BLACK, YELLOW, 1)
+      sleep_watching(left); fwait = fwait + left
+    end
+  end
+  half_log(string.format("flash film=%s mode=%s ready=%s wait=%dms tv=%d", recipes[st.recipe].id,
+    tostring(props.FLASH_MODE and get_prop(props.FLASH_MODE)), bright and "not-needed" or tostring(fready), fwait, tv))
+end
+
 -- The script presses the shutter itself (keys are ours in ALT mode).
 -- half-press -> focus; full press -> shoot; the raw hook paints the frame.
 local function take_photo()
+  local t_start = get_tick_count()
+  full_seen = false
+  saw_full()
   local raw_ok = RAW_STAMP and get_raw_support()
   local before = get_exp_count()
   local in_cam_half = raw_ok and is_half() and st.halfprint == 1
@@ -1586,41 +1645,23 @@ local function take_photo()
   -- flash: set the film's mode again (Canon may still have been loading its own
   -- settings when we came back from playback), then wait until the flash has
   -- charged - the mod presses the shutter itself, so Canon would not wait for it.
-  local committed = is_pressed("shoot_full")         -- a full press is a shot, even if let go while the flash charges
   local fm = recipes[st.recipe].flash_i
   setp(props.FLASH_MODE, fm)
   press("shoot_half")
-  if not wait_until(get_shooting, 3000) then          -- focus/exposure failed
-    release("shoot_half"); raw_restore(saved, old_raw); return false
-  end
-  -- the A590 only reports "flash ready" while half-pressed (tested over USB 2026-11-29)
-  local fwait, fready = 0, true
-  if fm ~= 2 then
-    local okr, r = pcall(get_flash_ready)
-    fready = okr and (r == true or r == 1)
-    if okr and not fready then
-      text_c(SH - 22, " FLASH CHARGING... ", BLACK, YELLOW, 1)
-      local t0 = get_tick_count()
-      while get_tick_count() - t0 < 8000 do
-        local _, rr = pcall(get_flash_ready)
-        if rr == true or rr == 1 then fready = true; break end
-        sleep(50)
-      end
-      fwait = get_tick_count() - t0
+  -- focus/exposure not confirmed in 3 s: a full press still takes the picture (like a
+  -- disposable camera), a half-press alone does not
+  if not wait_until(function() saw_full(); return get_shooting() end, 3000) then
+    if not full_seen then
+      log_missed("no focus or exposure", t_start)
+      release("shoot_half"); raw_restore(saved, old_raw); return false
     end
-    -- the A590 says "ready" on a partial charge: the first flash right after switching
-    -- into camera mode came out weak (field test 2026-11-29), so give it 4 s in all
-    local left = 4000 - (get_tick_count() - shoot_since)
-    if left > 0 then
-      text_c(SH - 22, " FLASH CHARGING... ", BLACK, YELLOW, 1)
-      sleep(left); fwait = fwait + left
-    end
+    half_log("no focus or exposure after 3 s: shooting anyway")
   end
-  half_log(string.format("flash film=%s mode=%s ready=%s wait=%dms", recipes[st.recipe].id,
-    tostring(props.FLASH_MODE and get_prop(props.FLASH_MODE)), tostring(fready), fwait))
+  wait_flash(fm)
   -- user may still be holding half-press to frame the shot
-  while not committed and is_pressed("shoot_half") and not is_pressed("shoot_full") do sleep(10) end
-  if not committed and not is_pressed("shoot_full") then   -- let go without shooting
+  while not saw_full() and is_pressed("shoot_half") do sleep(10) end
+  if not saw_full() then                               -- let go without a full press
+    log_missed("let go at half-press", t_start)
     release("shoot_half"); raw_restore(saved, old_raw); return false
   end
   if raw_ok then hook_raw.set((paste_job or (dbl_job and dbl_job.blend) or frame.ART2[frame_style()] or frame_style() == "viewfinder") and 30000 or 10000) end
@@ -1644,7 +1685,7 @@ local function take_photo()
   local job = paste_job
   local djob = dbl_job
   paste_job, half_other, dbl_job = nil, nil, nil
-  if get_exp_count() == before then return false end
+  if get_exp_count() == before then log_missed("camera did not fire", t_start); return false end
   local n = get_exp_count()
   if djob then
     if djob.first then

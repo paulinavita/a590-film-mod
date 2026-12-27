@@ -125,6 +125,9 @@ better card later = format it in the camera, run `install` again, copy `backups/
   (half-press = focus, full press = shoot), so Canon's own menu never pops up by accident;
   MENU / SET / PRINT while shooting always return to the film screen. Zoom still zooms.
   If anything knocks it out of control, it takes the buttons back immediately.
+- **One press = one photo.** A full press counts even if you let go straight away. Auto-flash
+  films only wait for the flash when the camera wants it (dark scenes); in good light they shoot
+  at once. Presses that gave no photo are listed, with the reason, in `CHDK/LOGS/CMHALF.LOG` ("missed ...").
 - The shutter can't accidentally stop the mod (only MORE → QUIT does).
 - Every shot is logged to `CHDK/LOGS/ROLL.CSV` → the phone app uses it to pick the film.
 - Screen mock-ups (rendered from the real script): `previews/screens/all_screens.png`

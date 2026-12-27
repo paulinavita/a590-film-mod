@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/app.test.mjs && node test/lua_order.mjs && node test/camera_sim.mjs && python3 test/test_colors.py",
+    "test": "node --test test/app.test.mjs && cc -O2 -Itools/chdk -Itest -o \"${TMPDIR:-/tmp}/raw_scale_test\" test/raw_scale_test.c && \"${TMPDIR:-/tmp}/raw_scale_test\" && node test/lua_order.mjs && node test/camera_sim.mjs && CM_NEUTRAL=1 node test/camera_sim.mjs && CM_NEUTRAL=1 CM_PASTE=1 node test/camera_sim.mjs && CM_SAVED=1 node test/camera_sim.mjs && CM_PASTE=1 CM_STKFAIL=1 node test/camera_sim.mjs && CM_FRAMEFILM=1 node test/camera_sim.mjs && CM_DOUBLE=1 node test/camera_sim.mjs && CM_DOUBLE=1 CM_PASTE=1 node test/camera_sim.mjs && CM_RECEIPT=1 node test/camera_sim.mjs && CM_RECEIPT=1 CM_PASTE=1 node test/camera_sim.mjs && CM_RECEIPT=strip node test/camera_sim.mjs && CM_RECEIPT=strip CM_PASTE=1 node test/camera_sim.mjs && CM_RECEIPT=viewfinder node test/camera_sim.mjs && CM_RECEIPT=viewfinder CM_PASTE=1 node test/camera_sim.mjs && CM_STAMP=1 node test/camera_sim.mjs && CM_STAMP=1 CM_PASTE=1 node test/camera_sim.mjs && CM_STAMP=rounded node test/camera_sim.mjs && CM_STAMP=rounded CM_PASTE=1 node test/camera_sim.mjs && python3 test/test_colors.py",
     "preview": "python3 tools/preview_frame.py"
   },
   "devDependencies": {

@@ -57,10 +57,12 @@ if (stickerName) {
   const t = readFileSync(fileURLToPath(new URL(`../sdcard/CHDK/DATA/STK/${stickerName}.STK`, import.meta.url)), 'utf8');
   stkText = JSON.stringify(t);
 }
-// wedding art frame: the file the camera streams (sdcard/CHDK/DATA/FRM/WEDDING.STK)
+// art frames: the file the camera streams (sdcard/CHDK/DATA/FRM/*.STK)
 let artText = 'nil';
-if (opts.style === 'wedding') {
-  artText = JSON.stringify(readFileSync(fileURLToPath(new URL('../sdcard/CHDK/DATA/FRM/WEDDING.STK', import.meta.url)), 'utf8'));
+// art frames: the file the camera streams (sdcard/CHDK/DATA/FRM/*.STK)
+const ART_FILE = { receipt: 'RECEIPT.STK', viewfinder: 'VIEWFIND.STK', strip: 'STRIP.STK' }[opts.style];
+if (ART_FILE) {
+  artText = JSON.stringify(readFileSync(fileURLToPath(new URL(`../sdcard/CHDK/DATA/FRM/${ART_FILE}`, import.meta.url)), 'utf8'));
 }
 const colorsSrc = readFileSync(fileURLToPath(new URL('../sdcard/CHDK/LUALIB/CMCOLOR.LUA', import.meta.url)), 'utf8');
 const chunk = `${prelude}

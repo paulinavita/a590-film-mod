@@ -1,0 +1,6 @@
+{
+  "_about": "Per-sticker size and position (tools/stickers.py). size: x the normal sticker height (~21% of the photo). lift: raise it by this share of its own height.",
+  "comet": {
+    "size": 1.5
+  }
+}

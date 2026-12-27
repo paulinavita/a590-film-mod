@@ -62,7 +62,7 @@ function renderChips() {
   for (const r of chips) {
     const b = document.createElement('button');
     b.className = 'chip' + (state.choice === r.id ? ' on' : '');
-    b.textContent = r.name;
+    b.textContent = r.model ? `${r.model} · ${r.name}` : r.name;   // "Contax T3 · Kodak Gold 200"
     b.onclick = () => { state.choice = r.id; renderChips(); renderGrid(); };
     el.append(b);
   }

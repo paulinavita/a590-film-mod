@@ -11,6 +11,7 @@
 
 #include "raw_merge.h"
 #include "module_def.h"
+#include "raw_scale.h"                       // CanonMod: *SCALE* (shrink a photo into a slot)
 
 #define TEMP_FILE_NAME   "A/raw16.tmp"
 #define TEMP_FILE_NAME_1 "A/raw16_1.tmp"
@@ -398,6 +399,155 @@ static int raw_paste(const char *spec)           // spec = "|path|x|y|w|h"
     return ok;
 }
 
+// ---------------------------------------------------------------- CanonMod shrink into a slot
+// PHOTO STRIP: each photo is shrunk into its slot (a wide middle part of the frame,
+// not a 1:1 crop). Shot B shrinks itself in place, then A's CRW is shrunk in:
+//   raw_merge_add_file("*SCALE*|-|dx|dy|dw|dh|sx|sy|sw|sh")          this shot's own raw
+//   raw_merge_add_file("*SCALE*|A/DCIM/.../CRW_0045.CRW|dx|...|sh")  an earlier shot's CRW
+//   raw_merge_add_file("*SCALE*?")   -> true only with this build
+// Raw pixels, all even; shrinks 1x to 4x (raw_scale.h). 10-bit sensors only.
+#define SCALE_TAG     "*SCALE*"
+#define SCALE_TAG_LEN 7
+
+static const unsigned char *scale_self_rows(void *ctx, unsigned y, unsigned n)
+{
+    (void)n;
+    return (const unsigned char *)ctx + y * camera_sensor.raw_rowlen;
+}
+
+static int raw_scale(const char *spec)           // spec = "|path|dx|dy|dw|dh|sx|sy|sw|sh"
+{
+    char path[100];
+    const char *s = spec, *bar;
+    unsigned v[8], k;
+
+    if (*s++ != '|') return 0;
+    bar = strchr(s, '|');
+    if (!bar || bar == s || (bar - s) >= (int)sizeof(path)) return 0;
+    memcpy(path, s, bar - s);
+    path[bar - s] = 0;
+    s = bar;
+    for (k = 0; k < 8; k++)
+        if (*s++ != '|' || !paste_uint(&s, &v[k])) return 0;
+    if (*s != 0) return 0;
+    if (camera_sensor.bits_per_pixel != 10) return 0;
+    if (v[0] + v[2] > (unsigned)camera_sensor.raw_rowpix || v[1] + v[3] > (unsigned)camera_sensor.raw_rows ||
+        v[4] + v[6] > (unsigned)camera_sensor.raw_rowpix || v[5] + v[7] > (unsigned)camera_sensor.raw_rows)
+        return 0;
+
+    unsigned char *dst = (unsigned char *)get_raw_image_addr();
+    if (!dst) return 0;
+    unsigned rowlen = camera_sensor.raw_rowlen;
+    int ok;
+    if (path[0] == '-' && path[1] == 0) {
+        started();
+        ok = scale10(dst, rowlen, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], 1, scale_self_rows, dst);
+        finished();
+        return ok;
+    }
+    struct stat st;                              // CRW only: exactly one sensor buffer
+    if (stat(path, &st) != 0 || st.st_size != camera_sensor.raw_size) return 0;
+    scale_file f;
+    if (!scale_file_open(&f, path, rowlen, camera_sensor.raw_rows, SCALE_WIN)) return 0;
+    started();
+    ok = scale10(dst, rowlen, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], 0, scale_file_rows, &f);
+    finished();
+    scale_file_close(&f);
+    return ok;
+}
+
+// ---------------------------------------------------------------- CanonMod double exposure
+// Blend an earlier shot (its CRW file) into the raw buffer of the shot being
+// processed in the raw hook. Same row-chunked read as raw_paste, whole frame:
+//   raw_merge_start(0)
+//   raw_merge_add_file("*BLEND*|A/DCIM/125CANON/CRW_0045.CRW|mode")
+//   raw_merge_end()
+//   raw_merge_add_file("*BLEND*?")   -> true only with this build (feature test)
+// mode 0 = lighten (per-pixel maximum), 1 = average. 10-bit sensors only
+// (the A590); anything else returns 0 and the Lua side falls back.
+#define BLEND_TAG     "*BLEND*"
+#define BLEND_TAG_LEN 7
+#define BLEND_CHUNK   16
+
+static int raw_blend(const char *spec)           // spec = "|path|mode"
+{
+    char path[100];
+    const char *s = spec, *bar;
+    unsigned mode;
+
+    if (*s++ != '|') return 0;
+    bar = strchr(s, '|');
+    if (!bar || bar == s || (bar - s) >= (int)sizeof(path)) return 0;
+    memcpy(path, s, bar - s);
+    path[bar - s] = 0;
+    s = bar + 1;
+    if (!paste_uint(&s, &mode) || *s != 0 || mode > 1) return 0;
+
+    if (camera_sensor.bits_per_pixel != 10) return 0;
+    unsigned rowlen = camera_sensor.raw_rowlen;
+    unsigned rows   = camera_sensor.raw_rows;
+    unsigned groups = camera_sensor.raw_rowpix / 8;
+
+    struct stat st;
+    if (stat(path, &st) != 0 || st.st_size != camera_sensor.raw_size) return 0;   // CRW only
+
+    unsigned char *dst = (unsigned char *)get_raw_image_addr();
+    if (!dst) return 0;
+
+    unsigned chunk = BLEND_CHUNK;
+    unsigned char *tmp = malloc(rowlen * chunk);
+    if (!tmp) { chunk = 1; tmp = malloc(rowlen); }
+    if (!tmp) return 0;
+
+    int fd = open(path, O_RDONLY, 0777);
+    if (fd < 0) { free(tmp); return 0; }
+
+    int ok = 1;
+    unsigned done = 0, k, g, i;
+    started();
+    while (ok && done < rows) {
+        unsigned n = rows - done;
+        if (n > chunk) n = chunk;
+        if (read(fd, tmp, n * rowlen) != (int)(n * rowlen)) { ok = 0; break; }
+        for (k = 0; k < n; k++) {
+            unsigned char *a = tmp + k * rowlen;
+            unsigned char *b = dst + (done + k) * rowlen;
+            for (g = 0; g < groups; g++, a += 10, b += 10) {
+                unsigned va[8], vb[8];
+                // unpack 8 x 10 bit (same layout as get_raw_pixel)
+                va[0] = ((a[1] << 2) & 0x3fc) | (a[0] >> 6);   vb[0] = ((b[1] << 2) & 0x3fc) | (b[0] >> 6);
+                va[1] = ((a[0] << 4) & 0x3f0) | (a[3] >> 4);   vb[1] = ((b[0] << 4) & 0x3f0) | (b[3] >> 4);
+                va[2] = ((a[3] << 6) & 0x3c0) | (a[2] >> 2);   vb[2] = ((b[3] << 6) & 0x3c0) | (b[2] >> 2);
+                va[3] = ((a[2] << 8) & 0x300) | a[5];          vb[3] = ((b[2] << 8) & 0x300) | b[5];
+                va[4] = ((a[4] << 2) & 0x3fc) | (a[7] >> 6);   vb[4] = ((b[4] << 2) & 0x3fc) | (b[7] >> 6);
+                va[5] = ((a[7] << 4) & 0x3f0) | (a[6] >> 4);   vb[5] = ((b[7] << 4) & 0x3f0) | (b[6] >> 4);
+                va[6] = ((a[6] << 6) & 0x3c0) | (a[9] >> 2);   vb[6] = ((b[6] << 6) & 0x3c0) | (b[9] >> 2);
+                va[7] = ((a[9] << 8) & 0x300) | a[8];          vb[7] = ((b[9] << 8) & 0x300) | b[8];
+                for (i = 0; i < 8; i++) {
+                    if (mode == 0) { if (va[i] > vb[i]) vb[i] = va[i]; }
+                    else vb[i] = (va[i] + vb[i]) >> 1;
+                }
+                // repack (every bit of the 10 bytes is written)
+                b[0] = (unsigned char)((vb[0] << 6) | (vb[1] >> 4));
+                b[1] = (unsigned char)(vb[0] >> 2);
+                b[2] = (unsigned char)((vb[2] << 2) | (vb[3] >> 8));
+                b[3] = (unsigned char)((vb[1] << 4) | (vb[2] >> 6));
+                b[4] = (unsigned char)(vb[4] >> 2);
+                b[5] = (unsigned char)vb[3];
+                b[6] = (unsigned char)((vb[5] << 4) | (vb[6] >> 6));
+                b[7] = (unsigned char)((vb[4] << 6) | (vb[5] >> 4));
+                b[8] = (unsigned char)vb[7];
+                b[9] = (unsigned char)((vb[6] << 2) | (vb[7] >> 8));
+            }
+        }
+        done += n;
+    }
+    finished();
+    close(fd);
+    free(tmp);
+    return ok;
+}
+
 // ---------------------------------------------------------------- CanonMod screen picture
 // Draw a full-screen picture on the CHDK overlay in one go (the boot screen):
 //   raw_merge_add_file("*SCREEN*|A/CHDK/DATA/BOOT.BIN")  -> true when drawn
@@ -449,6 +599,15 @@ static int screen_picture(const char *spec)      // spec = "|path"
 // Only call it inside the raw hook (between raw_merge_start and raw_merge_end).
 #define OVL_TAG     "*OVERLAY*"
 #define OVL_TAG_LEN 9
+#define OVA_TAG     "*OVERADD*"
+#define OVA_TAG_LEN 9
+// *TINT*: the same file, but each palette entry (a, b, c) is a MIX of three colours
+// given in the call (paper, bite, ink: raw fractions x1000), with a + b + c <= 1000.
+// One template file then serves every frame colour (FRAME COLOUR) without rewriting it:
+//   raw_merge_add_file("*TINT*|A/CHDK/DATA/FRM/STAMP.OVL|jl|jt|cfa x8|black|white|pr|pg|pb|br|bg|bb|ir|ig|ib")
+//   raw_merge_add_file("*TINT*?")   -> true only with this build
+#define TINT_TAG     "*TINT*"
+#define TINT_TAG_LEN 6
 #define OVL_MAXCOL  255
 #define OVL_BUF     4096
 
@@ -472,12 +631,38 @@ static int ovl_u16(ovl_reader *r, unsigned *out)
     return 1;
 }
 
-static int raw_overlay(const char *spec)          // spec = "|path|jl|jt|rx|ry|g1x|g1y|bx|by|g2x|g2y|black|white"
+// 10-bit packed sensor data: 8 pixels in 10 bytes (same packing as core set_raw_pixel)
+static void ovl_put10(unsigned char *a, unsigned i, unsigned v)
+{
+    switch (i) {
+        case 0: a[0] = (a[0] & 0x3F) | (v << 6); a[1] = v >> 2;                  break;
+        case 1: a[0] = (a[0] & 0xC0) | (v >> 4); a[3] = (a[3] & 0x0F) | (v << 4); break;
+        case 2: a[2] = (a[2] & 0x03) | (v << 2); a[3] = (a[3] & 0xF0) | (v >> 6); break;
+        case 3: a[2] = (a[2] & 0xFC) | (v >> 8); a[5] = v;                       break;
+        case 4: a[4] = v >> 2;                   a[7] = (a[7] & 0x3F) | (v << 6); break;
+        case 5: a[6] = (a[6] & 0x0F) | (v << 4); a[7] = (a[7] & 0xC0) | (v >> 4); break;
+        case 6: a[6] = (a[6] & 0xF0) | (v >> 6); a[9] = (a[9] & 0x03) | (v << 2); break;
+        case 7: a[8] = v;                        a[9] = (a[9] & 0xFC) | (v >> 8); break;
+    }
+}
+
+// fill pixels x0..x1-1 of sensor row y (raw_scale.h rs_fill_span: kept pattern, big copies)
+static void ovl_span(unsigned char *raw, unsigned rowlen, unsigned y, unsigned x0, unsigned x1,
+                     unsigned v_even, unsigned v_odd)
+{
+    rs_fill_span(raw + y * rowlen, x0, x1, v_even, v_odd);
+}
+
+// add = 0: paint the palette colours (*OVERLAY*); add = 1: ADD them as light on top of
+// the photo, capped at white (*OVERADD*: the film date back's LEDs expose onto the film);
+// add = 2: paint, the palette being mixes of the three colours given in the spec (*TINT*)
+static int raw_overlay(const char *spec, int add)  // spec = "|path|jl|jt|rx|ry|g1x|g1y|bx|by|g2x|g2y|black|white[|9 tint values]"
 {
     char path[100];
     const char *s = spec, *bar;
-    unsigned v[12];
-    int i;
+    unsigned v[12], tint[9];
+    int i, tinted = (add == 2);
+    if (tinted) add = 0;
 
     if (*s++ != '|') return 0;
     bar = strchr(s, '|');
@@ -488,12 +673,20 @@ static int raw_overlay(const char *spec)          // spec = "|path|jl|jt|rx|ry|g
     for (i = 0; i < 12; i++) {
         if (*s++ != '|' || !paste_uint(&s, &v[i])) return 0;
     }
+    if (tinted) {
+        for (i = 0; i < 9; i++) {
+            if (*s++ != '|' || !paste_uint(&s, &tint[i]) || tint[i] > 1000) return 0;
+        }
+    }
     if (*s != 0) return 0;
     unsigned jl = v[0], jt = v[1], black = v[10], white = v[11];
     unsigned ox[4] = { v[2], v[4], v[6], v[8] }, oy[4] = { v[3], v[5], v[7], v[9] };   // r, g1, b, g2
     if (white <= black || (jl & 1) || (jt & 1)) return 0;
     for (i = 0; i < 4; i++) if (ox[i] > 1 || oy[i] > 1) return 0;
-    if (!get_raw_image_addr()) return 0;
+    unsigned char *raw = (unsigned char *)get_raw_image_addr();
+    if (!raw) return 0;
+    unsigned rowlen = camera_sensor.raw_rowlen;
+    int fast = (camera_sensor.bits_per_pixel == 10);   // packed-group copy; other sensors: per pixel
 
     ovl_reader *r = malloc(sizeof(ovl_reader));
     unsigned short (*pal)[3] = malloc(sizeof(unsigned short) * 3 * OVL_MAXCOL);
@@ -506,10 +699,17 @@ static int raw_overlay(const char *spec)          // spec = "|path|jl|jt|rx|ry|g
     if (ok) ok = (ovl_byte(r) == 'O' && ovl_byte(r) == 'V' && ovl_byte(r) == 'L' && ovl_byte(r) == '1');
     if (ok) ok = ovl_u16(r, &ncol) && ncol > 0 && ncol <= OVL_MAXCOL;
     for (k = 0; ok && k < ncol; k++) {
-        unsigned c, j;
+        unsigned c, j, w[3];
         for (j = 0; j < 3 && ok; j++) {
             ok = ovl_u16(r, &c) && c <= 1000;
-            if (ok) pal[k][j] = (unsigned short)(black + span * c / 1000);
+            if (ok) { w[j] = c; pal[k][j] = (unsigned short)((add ? 0 : black) + span * c / 1000); }
+        }
+        if (ok && tinted) {                               // (a, b, c) = weights of paper, bite, ink
+            ok = (w[0] + w[1] + w[2] <= 1000);
+            for (j = 0; j < 3 && ok; j++) {               // span * (<= 1000 * 1000) fits 32 bits
+                unsigned mix = w[0] * tint[j] + w[1] * tint[3 + j] + w[2] * tint[6 + j];
+                pal[k][j] = (unsigned short)(black + span * (mix / 1000) / 1000);
+            }
         }
     }
     if (ok) ok = ovl_u16(r, &nchunks);
@@ -531,12 +731,37 @@ static int raw_overlay(const char *spec)          // spec = "|path|jl|jt|rx|ry|g
             if (col != 255) {
                 if ((unsigned)col >= ncol) { ok = 0; break; }
                 unsigned m;
-                for (m = n; m < n + count; m++) {
-                    unsigned x = jl + 2 * (bx + m % bw), y = jt + 2 * (by + m / bw);
-                    set_raw_pixel(x + ox[0], y + oy[0], pal[col][0]);
-                    set_raw_pixel(x + ox[1], y + oy[1], pal[col][1]);
-                    set_raw_pixel(x + ox[2], y + oy[2], pal[col][2]);
-                    set_raw_pixel(x + ox[3], y + oy[3], pal[col][1]);
+                if (add) {                                       // small areas (the date): per pixel
+                    for (m = n; m < n + count; m++) {
+                        unsigned x = jl + 2 * (bx + m % bw), y = jt + 2 * (by + m / bw), q;
+                        for (q = 0; q < 4; q++) {
+                            unsigned px = x + ox[q], py = y + oy[q];
+                            unsigned v = get_raw_pixel(px, py) + pal[col][q == 3 ? 1 : q];
+                            set_raw_pixel(px, py, (unsigned short)(v > white ? white : v));
+                        }
+                    }
+                } else if (fast) {
+                    // value per pixel parity inside a 2x2 block: val[row][col]
+                    unsigned val[2][2];
+                    val[oy[0]][ox[0]] = pal[col][0]; val[oy[1]][ox[1]] = pal[col][1];
+                    val[oy[2]][ox[2]] = pal[col][2]; val[oy[3]][ox[3]] = pal[col][1];
+                    m = n;
+                    while (m < n + count) {                          // split the run at block-row ends
+                        unsigned cb = m % bw, seg = bw - cb;
+                        if (seg > n + count - m) seg = n + count - m;
+                        unsigned X0 = jl + 2 * (bx + cb), X1 = X0 + 2 * seg, Y = jt + 2 * (by + m / bw);
+                        ovl_span(raw, rowlen, Y, X0, X1, val[0][0], val[0][1]);
+                        ovl_span(raw, rowlen, Y + 1, X0, X1, val[1][0], val[1][1]);
+                        m += seg;
+                    }
+                } else {
+                    for (m = n; m < n + count; m++) {
+                        unsigned x = jl + 2 * (bx + m % bw), y = jt + 2 * (by + m / bw);
+                        set_raw_pixel(x + ox[0], y + oy[0], pal[col][0]);
+                        set_raw_pixel(x + ox[1], y + oy[1], pal[col][1]);
+                        set_raw_pixel(x + ox[2], y + oy[2], pal[col][2]);
+                        set_raw_pixel(x + ox[3], y + oy[3], pal[col][1]);
+                    }
                 }
             }
             n += count;
@@ -551,18 +776,46 @@ static int raw_overlay(const char *spec)          // spec = "|path|jl|jt|rx|ry|g
 
 int raw_merge_add_file(const char * filename)
 {
+    if (filename && strncmp(filename, BLEND_TAG, BLEND_TAG_LEN) == 0)
+    {
+        const char *spec = filename + BLEND_TAG_LEN;
+        if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
+        if (!running) return 0;                           // only between start and end
+        return raw_blend(spec);
+    }
     if (filename && strncmp(filename, OVL_TAG, OVL_TAG_LEN) == 0)
     {
         const char *spec = filename + OVL_TAG_LEN;
         if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
         if (!running) return 0;                           // only between start and end (raw hook)
-        return raw_overlay(spec);
+        return raw_overlay(spec, 0);
+    }
+    if (filename && strncmp(filename, OVA_TAG, OVA_TAG_LEN) == 0)
+    {
+        const char *spec = filename + OVA_TAG_LEN;
+        if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
+        if (!running) return 0;
+        return raw_overlay(spec, 1);
+    }
+    if (filename && strncmp(filename, TINT_TAG, TINT_TAG_LEN) == 0)
+    {
+        const char *spec = filename + TINT_TAG_LEN;
+        if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
+        if (!running) return 0;
+        return raw_overlay(spec, 2);
     }
     if (filename && strncmp(filename, SCREEN_TAG, SCREEN_TAG_LEN) == 0)
     {
         const char *spec = filename + SCREEN_TAG_LEN;
         if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
         return screen_picture(spec);
+    }
+    if (filename && strncmp(filename, SCALE_TAG, SCALE_TAG_LEN) == 0)
+    {
+        const char *spec = filename + SCALE_TAG_LEN;
+        if (spec[0] == '?' && spec[1] == 0) return 1;      // feature test
+        if (!running) return 0;                           // only between start and end (raw hook)
+        return raw_scale(spec);
     }
     if (filename && strncmp(filename, PASTE_TAG, PASTE_TAG_LEN) == 0)
     {

@@ -1,0 +1,516 @@
+{
+  "_readme": "PROPOSAL for a curated film shelf (camera + film names). Not live: recipes/recipes.json is unchanged until approved. Looks are our own curve settings written from each stock's well-known character (the NOMO repo has no usable data, and its material is NOMO's copyright). 'replaces' = the current film it takes over from; 'keep' = an existing film that stays. Tuned with reference to film data from spektrafilm by Andrea Volpato (CC BY-SA 4.0, via the M-Film project, github.com/HNGSeries/mfilm-canon-film-simulation) and Fotufilm film profiles (CC BY-SA 4.0, (c) 2026 MUAStudio Inc., fotufilm.com): their tone and colour behaviour was read and re-expressed as our own curve settings; no tables or code are copied.",
+  "films": [
+    {
+      "id": "gold200",
+      "camera": "Contax T3",
+      "film": "Kodak Gold 200",
+      "short": "Gold 200",
+      "group": "Warm",
+      "look": "Warm, golden consumer colour. Yellow-orange highlights, rich reds, soft blacks.",
+      "replaces": "holidaysnaps",
+      "film_params": {
+        "fade": -0.032,
+        "contrast": 0.449,
+        "warmth": 0.235,
+        "tint": -0.195,
+        "saturation": 0.811,
+        "split": 0.14,
+        "shadowTint": [
+          45,
+          38,
+          30
+        ],
+        "highlightTint": [
+          255,
+          226,
+          172
+        ],
+        "grain": 0.35,
+        "vignette": 0.2,
+        "gain": [
+          1.095,
+          1.057,
+          1.074
+        ]
+      },
+      "camera_params": {
+        "ev": 0.0,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": 0,
+          "saturation": 1,
+          "sharpness": -1,
+          "red": 1,
+          "green": 0,
+          "blue": -1,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "ultramax400",
+      "camera": "Olympus mju-II",
+      "film": "Kodak Ultramax 400",
+      "short": "Ultramax 400",
+      "group": "Warm",
+      "look": "Punchy, warm everyday film. Contrasty, saturated, slightly red-leaning skin.",
+      "replaces": "sunnyslide",
+      "film_params": {
+        "fade": 0.05,
+        "contrast": 0.16,
+        "warmth": 0.2,
+        "tint": 0.03,
+        "saturation": 1.15,
+        "split": 0.1,
+        "shadowTint": [
+          55,
+          42,
+          25
+        ],
+        "highlightTint": [
+          245,
+          240,
+          235
+        ],
+        "grain": 0.5,
+        "vignette": 0.3
+      },
+      "camera_params": {
+        "ev": 0.0,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": 1,
+          "saturation": 1,
+          "sharpness": -1,
+          "red": 1,
+          "green": 0,
+          "blue": 0,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "portra160",
+      "camera": "Makina 67",
+      "film": "Kodak Portra 160",
+      "short": "Portra 160",
+      "group": "Warm",
+      "look": "Soft, natural, flattering skin. Low contrast, gentle warmth, creamy highlights.",
+      "replaces": "goldenportrait",
+      "film_params": {
+        "fade": -0.012,
+        "contrast": 0.45,
+        "warmth": 0.45,
+        "tint": -0.127,
+        "saturation": 1.0,
+        "split": 0.12,
+        "shadowTint": [
+          40,
+          48,
+          50
+        ],
+        "highlightTint": [
+          255,
+          238,
+          218
+        ],
+        "grain": 0.2,
+        "vignette": 0.15,
+        "gain": [
+          1.15,
+          1.128,
+          1.15
+        ]
+      },
+      "camera_params": {
+        "ev": 0.33,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": -1,
+          "saturation": -1,
+          "sharpness": -2,
+          "red": 0,
+          "green": 0,
+          "blue": 0,
+          "skin": 1
+        }
+      }
+    },
+    {
+      "id": "pro400h",
+      "camera": "Leica Minilux",
+      "film": "Fuji Pro 400H",
+      "short": "Pro 400H",
+      "group": "Muted",
+      "look": "Airy pastels. Lifted shadows, cyan-green cast, soft and bright.",
+      "replaces": "pastelwedding",
+      "film_params": {
+        "fade": -0.05,
+        "contrast": 0.45,
+        "warmth": 0.45,
+        "tint": -0.2,
+        "saturation": 1.003,
+        "split": 0.2,
+        "shadowTint": [
+          40,
+          72,
+          80
+        ],
+        "highlightTint": [
+          250,
+          244,
+          225
+        ],
+        "grain": 0.25,
+        "vignette": 0.15,
+        "gain": [
+          1.15,
+          1.128,
+          1.147
+        ]
+      },
+      "camera_params": {
+        "ev": 0.67,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": -1,
+          "saturation": -1,
+          "sharpness": -2,
+          "red": 0,
+          "green": 1,
+          "blue": 0,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "pro800z",
+      "camera": "Hasselblad 503CW",
+      "film": "Fuji Pro 800Z",
+      "short": "Pro 800Z",
+      "group": "Muted",
+      "look": "Warm-neutral pro portrait film. Clean skin, gentle contrast, a little punch in reds.",
+      "replaces": "softskin",
+      "film_params": {
+        "fade": 0.05,
+        "contrast": 0.04,
+        "warmth": 0.08,
+        "tint": 0.0,
+        "saturation": 1.0,
+        "split": 0.14,
+        "shadowTint": [
+          38,
+          52,
+          55
+        ],
+        "highlightTint": [
+          252,
+          242,
+          228
+        ],
+        "grain": 0.3,
+        "vignette": 0.2
+      },
+      "camera_params": {
+        "ev": 0.33,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": 0,
+          "saturation": 0,
+          "sharpness": -1,
+          "red": 1,
+          "green": 0,
+          "blue": 0,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "superia200",
+      "camera": "Nikon 35Ti",
+      "film": "Fuji Superia 200",
+      "short": "Superia 200",
+      "group": "Cool",
+      "look": "Everyday Fuji colour. Cool greens, crisp, a faint green-cyan cast.",
+      "replaces": "partygrit",
+      "film_params": {
+        "fade": 0.05,
+        "contrast": 0.18,
+        "warmth": -0.03,
+        "tint": -0.06,
+        "saturation": 1.08,
+        "split": 0.15,
+        "shadowTint": [
+          25,
+          40,
+          70
+        ],
+        "highlightTint": [
+          245,
+          250,
+          225
+        ],
+        "grain": 0.35,
+        "vignette": 0.25
+      },
+      "camera_params": {
+        "ev": 0.0,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": 1,
+          "saturation": 1,
+          "sharpness": -1,
+          "red": -1,
+          "green": 1,
+          "blue": 0,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "e100",
+      "camera": "Leica M6",
+      "film": "Kodak Ektachrome E100",
+      "short": "Ektachrome",
+      "group": "Cool",
+      "look": "Clean, cool slide film. Neutral whites, blue skies, crisp contrast.",
+      "replaces": "blueslide",
+      "film_params": {
+        "fade": 0.02,
+        "contrast": 0.15,
+        "warmth": -0.08,
+        "tint": 0.0,
+        "saturation": 1.1,
+        "split": 0.08,
+        "shadowTint": [
+          25,
+          30,
+          45
+        ],
+        "highlightTint": [
+          240,
+          246,
+          255
+        ],
+        "grain": 0.15,
+        "vignette": 0.2
+      },
+      "camera_params": {
+        "ev": 0.0,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": 1,
+          "saturation": 1,
+          "sharpness": 0,
+          "red": 0,
+          "green": 0,
+          "blue": 1,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "e100vs",
+      "camera": "Hasselblad XPan",
+      "film": "Ektachrome E100VS",
+      "short": "E100VS",
+      "group": "Vivid",
+      "look": "Very saturated slide in a panoramic frame. Deep blues, hot reds, strong contrast.",
+      "replaces": "ninetiesslide",
+      "frame": "cinema",
+      "film_params": {
+        "fade": 0.0,
+        "contrast": 0.22,
+        "warmth": 0.02,
+        "tint": 0.0,
+        "saturation": 1.35,
+        "split": 0.06,
+        "shadowTint": [
+          20,
+          20,
+          40
+        ],
+        "highlightTint": [
+          255,
+          248,
+          235
+        ],
+        "grain": 0.2,
+        "vignette": 0.3
+      },
+      "camera_params": {
+        "ev": -0.33,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": 2,
+          "saturation": 2,
+          "sharpness": 0,
+          "red": 1,
+          "green": 0,
+          "blue": 1,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "provia400x",
+      "camera": "Canon Autoboy Luna",
+      "film": "Fuji Provia 400X",
+      "short": "Provia 400X",
+      "group": "Vivid",
+      "look": "Vivid but true slide colour. Bright, neutral, saturated without a cast.",
+      "replaces": "boldvalley",
+      "film_params": {
+        "fade": -0.049,
+        "contrast": 0.242,
+        "warmth": -0.131,
+        "tint": 0.17,
+        "saturation": 0.667,
+        "split": 0.06,
+        "shadowTint": [
+          30,
+          30,
+          35
+        ],
+        "highlightTint": [
+          250,
+          250,
+          245
+        ],
+        "grain": 0.25,
+        "vignette": 0.2,
+        "gain": [
+          1.114,
+          1.063,
+          1.008
+        ]
+      },
+      "camera_params": {
+        "ev": 0.0,
+        "flash": "auto",
+        "iso": "Auto",
+        "wb": "Auto",
+        "custom": {
+          "contrast": 1,
+          "saturation": 1,
+          "sharpness": 0,
+          "red": 0,
+          "green": 0,
+          "blue": 0,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "hp5",
+      "camera": "Leica M3",
+      "film": "Ilford HP5 Plus",
+      "short": "HP5",
+      "group": "Black & White",
+      "look": "Classic black and white. Mid contrast, deep but open shadows, visible grain.",
+      "replaces": "bw",
+      "film_params": {
+        "fade": 0.04,
+        "contrast": 0.15,
+        "warmth": 0.0,
+        "tint": 0.0,
+        "saturation": 0.0,
+        "bw": true,
+        "split": 0.0,
+        "shadowTint": [
+          0,
+          0,
+          0
+        ],
+        "highlightTint": [
+          255,
+          255,
+          255
+        ],
+        "grain": 0.6,
+        "vignette": 0.3
+      },
+      "camera_params": {
+        "ev": 0.0,
+        "flash": "auto",
+        "iso": "400",
+        "wb": "Auto",
+        "mycolors": "B/W",
+        "custom": {
+          "contrast": 1,
+          "saturation": 0,
+          "sharpness": -1,
+          "red": 0,
+          "green": 0,
+          "blue": 0,
+          "skin": 0
+        }
+      }
+    },
+    {
+      "id": "party",
+      "keep": true,
+      "camera": "Disposable",
+      "film": "Party Disposable",
+      "short": "Party",
+      "group": "Vivid",
+      "look": "Direct flash, wedding film. Tuned to your reference photos; the boot film."
+    },
+    {
+      "id": "cinestill",
+      "keep": true,
+      "camera": "CineStill",
+      "film": "CineStill 800T",
+      "short": "CineStill 800T",
+      "group": "Cool",
+      "look": "Flash at the gig: black backgrounds, punchy colour, fixed film-strip frame."
+    },
+    {
+      "id": "expired",
+      "keep": true,
+      "camera": "Found camera",
+      "film": "Expired Film",
+      "short": "Expired",
+      "group": "Warm",
+      "look": "Faded, warm, a bit wrong. A light leak on the left."
+    },
+    {
+      "id": "moody",
+      "keep": true,
+      "camera": "Night walk",
+      "film": "Moody Green",
+      "short": "Moody Green",
+      "group": "Cool",
+      "look": "Green cast, crushed and moody. No flash."
+    }
+  ],
+  "sources": {
+    "gold200": "spektrafilm (M-Film) + Fotufilm; fitted to spektrafilm render (M-Film), lowest dE",
+    "ultramax400": "Fotufilm",
+    "portra160": "spektrafilm (M-Film); fitted to spektrafilm render (M-Film), lowest dE",
+    "pro400h": "spektrafilm (M-Film) + Fotufilm; fitted to spektrafilm render (M-Film), lowest dE",
+    "pro800z": "own (Pro 400H crossover at half strength)",
+    "superia200": "Fotufilm",
+    "e100": "Fotufilm (contrast) + own",
+    "e100vs": "own",
+    "provia400x": "spektrafilm Provia 100F (M-Film) + Fotufilm; fitted to spektrafilm render (M-Film), lowest dE",
+    "hp5": "M-Film model + Fotufilm"
+  }
+}

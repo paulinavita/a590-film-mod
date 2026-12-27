@@ -5,7 +5,7 @@
   python3 tools/ovl_check.py PHOTO.JPG [--frame 21] [--out preview.jpg]
 
 Checks the file format (every chunk fully covered, no trailing bytes) and
-renders: raw fractions -> camera colour model -> CineStill curve.
+renders: raw fractions -> measured camera response (or the estimated model) -> CineStill curve.
 """
 import argparse
 import json
@@ -24,7 +24,17 @@ from build_curves import DEFAULT, look  # noqa: E402
 DIR = ROOT / "sdcard" / "CHDK" / "DATA" / "CS"
 
 
+CALIB = ROOT / "recipes" / "calib" / "cinestill_ovl.json"
+_CAL = json.loads(CALIB.read_text()) if CALIB.exists() else None
+
+
 def final_colour(cam, f, p):
+    if _CAL:                                  # measured on real shots (tools/cinestill_calib.py)
+        import cinestill_calib as K
+        if max(p) == 0:
+            return (0, 0, 0)                  # raw black stays black
+        lin = np.array(_CAL["A"]) @ (np.array(p) / 1000) + np.array(_CAL["b"])
+        return tuple(int(round(min(255, max(0, v)))) for v in K.from_lin_precurve(lin, f))
     c = cam.predict(tuple(v / 1000 for v in p))
     if max(c) <= 1.0:
         c = [v * 255 for v in c]

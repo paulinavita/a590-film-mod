@@ -20,6 +20,13 @@ const steps = [
   { shot: 'more', key: 'down' },
   { shot: 'more_sticker', key: 'right' },
   { shot: 'more_sticker_set', key: 'menu' },
+  { shot: null, key: 'zoom_out' },          // MUTED -> VIVID
+  { shot: null, key: 'zoom_out' },          // -> WARM
+  { shot: null, key: 'zoom_out' },          // -> wraps to WED: the Wedding looks
+  { shot: 'look_receipt', key: 'right' },
+  { shot: 'look_strip', key: 'right' },
+  { shot: 'look_viewfinder', key: 'menu' },
+  { shot: 'more_locked', key: 'menu' },     // a locked look: MORE has no frame/colour/double options
   { shot: null, key: 'set' },               // -> shooting; HUD captured on first button poll
   { shot: null, key: '__stop__' },
 ];

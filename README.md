@@ -8,7 +8,7 @@ photos with a film look, frame and date stamp.
  ┌──────────── CAMERA (CHDK + Lua) ────────────┐        ┌──────── PHONE (JS web app) ────────┐
  │ boot screen → recipe menu → shoot normally  │  USB / │ add photos + ROLL.CSV               │
  │ sets EV + flash, shows settings checklist   │  card  │ film engine: curve, colour, split   │
- │ counts the roll (24/27/36), logs ROLL.CSV   │ ─────► │ tone, halation, leak, vignette,     │
+ │ logs every photo and its film in ROLL.CSV   │ ─────► │ tone, halation, leak, vignette,     │
  │ (experimental) raw-hook border + date       │ reader │ grain → frame + date → save/share   │
  └─────────────────────────────────────────────┘        └─────────────────────────────────────┘
                      ▲                                                ▲
@@ -21,7 +21,7 @@ photos with a film look, frame and date stamp.
 | Layer | Tech | Why |
 |---|---|---|
 | Camera firmware add-on | **CHDK 1.6.1** (runs from SD card, nothing is flashed) | Already reverse-engineered for the A590; gives Lua scripting, key/screen access, raw hook |
-| Camera mod | **Lua 5.1** (CHDK flavour): `sdcard/CHDK/SCRIPTS/CANONMOD.LUA` | Boot screen, recipe menu, roll counter, shot log |
+| Camera mod | **Lua 5.1** (CHDK flavour): `sdcard/CHDK/SCRIPTS/CANONMOD.LUA` | Boot screen, recipe menu, shot log |
 | Recipes | **JSON** (`recipes/recipes.json`) | One file, read by the app, compiled to Lua for the camera |
 | Build tool | **Python 3** (`tools/build_recipes.py`, no dependencies) | JSON → `app/recipes.json` + `CHDK/LUALIB/CMRECIPE.LUA` |
 | Phone app | **Vanilla JS (ES modules) + HTML Canvas**, no framework, no build step | Runs in Chrome on Android, Safari on iPhone, any laptop |
@@ -117,7 +117,7 @@ better card later = format it in the camera, run `install` again, copy `backups/
  │          SET = SHOOT          │
  │     ZOOM group   MENU more    │
  └───────────────────────────────┘
- MENU → MORE: frame colour · sticker · date · new roll · quit
+ MENU → MORE: frame colour · sticker · date · film tone · half frame · double exposure · quit
 ```
 
 - 24 films in 5 groups. Each film brings its own frame; ▲ ▼ overrides it.
@@ -126,7 +126,6 @@ better card later = format it in the camera, run `install` again, copy `backups/
   MENU / SET / PRINT while shooting always return to the film screen. Zoom still zooms.
   If anything knocks it out of control, it takes the buttons back immediately.
 - The shutter can't accidentally stop the mod (only MORE → QUIT does).
-- Last 3 shots of a roll show "N LEFT"; at the end "ROLL DONE". Messages clear themselves.
 - Every shot is logged to `CHDK/LOGS/ROLL.CSV` → the phone app uses it to pick the film.
 - Screen mock-ups (rendered from the real script): `previews/screens/all_screens.png`
   — regenerate with `python3 tools/screen_mock.py`.
@@ -158,7 +157,6 @@ Script parameters (CHDK → Scripting → Script parameters):
 | Param | Meaning |
 |---|---|
 | Boot screen | 0/1 |
-| Disposable roll | Off / 24 / 27 / 36 |
 | Auto-set WB/MyColors | 1 = script sets WB + My Colors (Vivid/Neutral/B&W/Sepia only); 0 = checklist only |
 | In-camera border+date | 1 = burn frame + date into the JPEG (bar test passed 2026-11-25) |
 | White border size | % of photo height (White frame only) |
@@ -212,7 +210,7 @@ White bar top + black bar bottom = in-camera border/date works → turn param 4 
 
 - `set_prop` for flash / WB / My Colors actually sticking on the A590 (CHDK propset 2
   indexes taken from CHDK source). If something doesn't change, set it by hand.
-- Text drawn outside ALT mode (the "N LEFT" toast) may flicker or get covered by Canon's screen.
+- Text drawn outside ALT mode may flicker or get covered by Canon's screen.
 
 ## Preview the in-camera frame on the Mac
 
@@ -279,11 +277,68 @@ files are deleted afterwards. An A still waiting for its B survives power-off
   app joins A's left half + B's right half the same way. With ROLL.CSV the app shows the
   camera's print (`P` row) and hides its A and B.
 
+## Wedding looks: Receipt, Photo Strip and Viewfinder
+
+Three finished **looks** on their own shelf tab, **WED** (ZOOM to it, ◀ ▶ to pick). A look is
+a recipe like any film, but **locked** like CineStill 800T: its frame, colour and camera
+settings are fixed, and MORE offers only QUIT (so no frame colour, sticker,
+half frame or double exposure). The film screen draws the look's frame style instead of a
+canister. Guests choose one thing; nothing combines behind their back.
+
+How it fits together (top down, one source of truth each):
+
+| Layer | Where | What it holds |
+|---|---|---|
+| Shelf | `recipes/recipes.json` → `tools/looks.py` | every film / look; a look names `"base": "party"` and overrides only what differs (`camera.mycolors`, `film` tone); `locked`, `frame`, `icon` |
+| Built | `tools/build_recipes.py`, `tools/build_curves.py` | both read the shelf through `looks.load_recipes()` (base resolved): `CMRECIPE.LUA`, `app/recipes.json`, one tone curve per entry |
+| Frame art | `tools/wedding_frames.py` → `DATA/FRM/` | drawing only: smooth `*.OVL`, pixel `*.STK` fallbacks with the slot geometry (`S n x1 y1 x2 y2`) |
+| Camera | `CMFRAME.LUA` (`ART2`, `pickable`), `CANONMOD.LUA` | a locked recipe fixes the frame; a frame with two slots (`ART2`) shoots A + B; `pickable()` = what ▲ ▼ offers |
+
+The looks (all on Party Disposable's direct flash, exposure and ISO):
+
+- **Receipt**: a cream till receipt on black with **two photos stacked** (4:3 each),
+  written as a late-night reception bill: TAX INVOICE,
+  "billed to: <names> (too late now)", DATE / TILL: 01, a typewriter item list between
+  dotted rules (1 SENSIBLE BEDTIME, 2 ANOTHER ROUND, 4 HOURS PAST CURFEW), rounded slots,
+  "*** KEEP RECEIPT FOR ALIBI ***" and a barcode captioned `<ddmmyy>-<initials>-01`
+  (`--tagline` replaces the billed-to line). Both dates are the date the photo is taken.
+  Shot A fills the top slot, shot B the bottom one (the screen blacks out the rest and
+  says "slot 1 of 2" / "slot 2 of 2"). With the module, B pastes A's slot from A's RAW
+  inside the raw hook (no extra shot), then paints the receipt and the shot's date on the
+  DATE line and in the caption (six number patches each, `RD/RD*` and `RD/RC*`); with the
+  stock module the two RAWs are added up and developed, like HALF FRAME. The roll counts
+  each slot. Party Disposable's colour.
+- **Photo Strip**: an off-white photo-booth strip with **two photos stacked**, deep,
+  contrasty black and white like a flash photobooth: the recipe overrides Party's colour
+  with Canon B/W (My Colors) and its own strong tone curve (crushed blacks), built like
+  every film's curve. Film-edge marks down the sides (→ 13, 13 A … / FILM NEGATIVE), the
+  names in small print along the edge and "The Wedding" in a flourished script (Zapfino)
+  at the bottom. Shot A / shot B exactly like Receipt; no date on the strip.
+- **Viewfinder**: one photo in a dark phone-style viewfinder: thin thirds grid, small
+  edge print with the names, FILM FRAME 400 down the sides, a mode bar with WEDDING
+  picked, a thin shutter ring, LED date. Party Disposable's colour.
+
+To add a look: one entry in `recipes.json` with `base`, `locked`, `frame`, `icon`
+(and only the settings that differ), then `python3 tools/build_recipes.py` and
+`tools/build_curves.py`.
+
+Frame art:
+
+```sh
+python3 tools/wedding_frames.py --names "ANA & JO" [--photo IMG.JPG]   # -> DATA/FRM/*.OVL, RD/, *.STK + previews/frames/
+tools/sdcard.sh update "/Volumes/NO NAME"                               # copies DATA/FRM/ to the card
+```
+
+Names: 12 characters fit the pixel fallback. The files stay out of git (personal).
+Colours come from the estimated camera model (like the frame colours), so the cream can
+shift a little with the film and white balance. The `.STK` files carry the geometry the
+camera reads as `S n x1 y1 x2 y2` lines (16-px cells): window, slots, fallback date line.
+
 ## Stickers (SVG/PNG → in-camera)
 
-Put art in `stickers/` (`.svg` or transparent `.png`), then `tools/sdcard.sh update`
-(it runs `python3 tools/stickers.py`). Starter set: daisy, dumbbell, heart, Just Married
-banner, rings, smiley, sparkles. Preview: `previews/stickers_sheet.png`.
+Put art in `stickers/` (`.svg`, or `.png` — a PNG on plain white gets its white background
+cut out), then `tools/sdcard.sh update` (it runs `python3 tools/stickers.py`). Set:
+blob, burst, comet, daisy, heart, rings, smiley, sparkles, star, swirl, weights. Preview: `previews/stickers_sheet.png`.
 
 - SVG is rendered by headless Chrome, scaled to 64 px tall, each pixel drawn as a 4×4
   block (~10% of the photo height), stuck on the picture's bottom-left corner.

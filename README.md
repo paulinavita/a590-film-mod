@@ -117,7 +117,7 @@ better card later = format it in the camera, run `install` again, copy `backups/
  │          SET = SHOOT          │
  │     ZOOM group   MENU more    │
  └───────────────────────────────┘
- MENU → MORE: frame colour · sticker · date · film tone · half frame · double exposure · quit
+ MENU → MORE: frame colour · sticker · date · film tone · half frame · double exposure · flash strength · quit
 ```
 
 - 24 films in 5 groups. Each film brings its own frame; ▲ ▼ overrides it.
@@ -128,6 +128,9 @@ better card later = format it in the camera, run `install` again, copy `backups/
 - **One press = one photo.** A full press counts even if you let go straight away. Auto-flash
   films only wait for the flash when the camera wants it (dark scenes); in good light they shoot
   at once. Presses that gave no photo are listed, with the reason, in `CHDK/LOGS/CMHALF.LOG` ("missed ...").
+- **MORE > FLASH STRENGTH:** AUTO (the camera measures it) / LOW / MEDIUM / HIGH. It sets how strong
+  the flash is when it fires; the film still decides if it fires. Locked looks stay on AUTO.
+  Not confirmed on the camera yet (`SCRIPTS/FLASHTST.LUA` tests it).
 - The shutter can't accidentally stop the mod (only MORE → QUIT does).
 - Every shot is logged to `CHDK/LOGS/ROLL.CSV` → the phone app uses it to pick the film.
 - Screen mock-ups (rendered from the real script): `previews/screens/all_screens.png`

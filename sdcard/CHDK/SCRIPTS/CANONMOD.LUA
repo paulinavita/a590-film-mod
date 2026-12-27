@@ -142,7 +142,8 @@ local st = { recipe = 1, roll = 1, shot = 0, date = DATE_DEFAULT,
              design = frame.pickable(frame.DESIGNS[DESIGN_DEFAULT]) and DESIGN_DEFAULT or 0, paper = 0, sticker = 0,
              halfprint = 1, hwait = 0, hpair = 0,    -- hwait: an A is waiting for its B
              curves = 1,                             -- film tone curve (CHDK custom RGB curve) on/off
-             half = 0 }                              -- HALF FRAME yes/no (MORE); halves always print in camera
+             half = 0,                               -- HALF FRAME yes/no (MORE); halves always print in camera
+             flash = 0 }                             -- flash strength (MORE): 0 = AUTO, 1 LOW, 2 MEDIUM, 3 HIGH
 
 -- The film, frame colour and sticker are ALSO saved by name (NAMES_FILE): list
 -- positions shift when the shelf, the colours or the stickers change, names do not.
@@ -160,6 +161,8 @@ local function load_state()
   if cv == 0 or cv == 1 then st.curves = cv end
   local hf = fh:read("*n")
   if hf == 0 or hf == 1 then st.half = hf end
+  local fl = fh:read("*n")
+  if fl and fl >= 0 and fl <= 3 then st.flash = fl end
   fh:close()
   if r and r >= 1 and r <= #recipes then st.recipe = r end
   if roll then st.roll = roll end
@@ -198,7 +201,7 @@ local function save_state()
   if fh then
     fh:write(st.recipe, "\n", st.roll, "\n", st.shot, "\n", st.date, "\n",
              st.design, "\n", st.paper, "\n", st.sticker, "\n", st.halfprint, "\n",
-             st.hwait, "\n", st.hpair, "\n", st.curves, "\n", st.half, "\n")
+             st.hwait, "\n", st.hpair, "\n", st.curves, "\n", st.half, "\n", st.flash, "\n")
     fh:close()
   end
   local pal = colors.model                                -- names are the same in every palette
@@ -790,7 +793,7 @@ local function keep_alt()        -- PRINT or anything else must not drop us out
 end
 
 -- ------------------------------------------------------------ MORE (options) screen
-local ALL_OPTS = { "colour", "sticker", "date", "tone", "half", "double", "quit" }
+local ALL_OPTS = { "colour", "sticker", "date", "tone", "half", "double", "flash", "quit" }
 local LOCKED_OPTS = { quit = true }  -- a locked film (CineStill, the wedding looks) can't be changed
 local OPTS = {}
 local function build_opts()                      -- refilled each time MORE opens
@@ -802,7 +805,10 @@ local function build_opts()                      -- refilled each time MORE open
 end
 build_opts()
 
+local FLASH_LEVELS = { [0] = "AUTO", "LOW", "MEDIUM", "HIGH" }
+
 local function opt_value(item)
+  if item == "flash" then return FLASH_LEVELS[st.flash] end
   if item == "colour" then local pe = paper_entry(); return pe and pe.name or "DEFAULT" end
   if item == "sticker" then return sticker_name() or "NONE" end
   if item == "half" then return (st.half == 1) and "YES" or "NO" end
@@ -816,13 +822,14 @@ local function opt_value(item)
 end
 
 local OPT_LABEL = { colour = "FRAME COLOUR", sticker = "STICKER", date = "DATE", half = "HALF FRAME", double = "DOUBLE EXPOSURE",
-                    tone = "FILM TONE", quit = "QUIT CANONMOD" }
+                    tone = "FILM TONE", flash = "FLASH STRENGTH", quit = "QUIT CANONMOD" }
 
 -- MORE: same look as the film shelf (spaced title, yellow accent, key hints)
 local function draw_opt_row(i, sel)
-  local step = 30                                   -- shrink rows so they always end above the key hints
-  if 34 + #OPTS * step > Y_HINT then step = (Y_HINT - 38) / #OPTS end
-  local y = 34 + (i - 1) * step
+  local top, step = 34, 30                          -- shrink rows so they always end above the key hints
+  if #OPTS > 7 then top = 28 end
+  if top + #OPTS * step > Y_HINT then step = (Y_HINT - top - 4) / #OPTS end
+  local y = top + (i - 1) * step
   local on = (i == sel)
   fill(8, y - 3, SW - 8, y + step - 8, BLACK)
   if on then fill(10, y - 2, 13, y + step - 9, YELLOW) end          -- accent bar (inside the row's own area)
@@ -895,6 +902,8 @@ local function options_page()
       if dbl.on == 0 and dbl.a then dbl_forget() end   -- shot 1 is dropped (its JPEG stays)
       if dbl.on == 1 and st.half == 1 then st.half, st.hwait, st.hpair = 0, 0, 0 end
       save_double(); for i = 1, #OPTS do draw_opt_row(i, sel) end
+    elseif item == "flash" and (dir ~= 0 or is_key("set")) then
+      st.flash = cycle(st.flash, 3, (dir == 0) and 1 or dir); draw_opt_row(sel, sel)
     elseif item == "date" and (dir ~= 0 or is_key("set")) then
       st.date = 1 - st.date; draw_opt_row(sel, sel)
     elseif item == "quit" and is_key("set") then
@@ -1014,6 +1023,26 @@ local function setp(id, v)
   if id and v and v >= 0 then pcall(set_prop, id, v) end
 end
 
+-- Flash strength (MORE): how strong the flash is WHEN it fires; the film still decides
+-- if it fires. AUTO = Canon measures it. LOW / MEDIUM / HIGH = Canon's manual output 0..2.
+-- Locked looks keep AUTO. The camera's own two settings are put back on QUIT.
+local flash_prev = nil
+local function apply_flash_level()
+  if not (props.FLASH_ADJUST_MODE and props.FLASH_MANUAL_OUTPUT) then return end
+  local level = locked() and 0 or st.flash
+  if not flash_prev then
+    if level == 0 then return end                  -- never used: leave the camera's settings alone
+    flash_prev = { adj = get_prop(props.FLASH_ADJUST_MODE), out = get_prop(props.FLASH_MANUAL_OUTPUT) }
+  end
+  setp(props.FLASH_ADJUST_MODE, level > 0 and 1 or 0)
+  if level > 0 then setp(props.FLASH_MANUAL_OUTPUT, level - 1) end
+end
+local function restore_flash_level()
+  if not flash_prev then return end
+  setp(props.FLASH_ADJUST_MODE, flash_prev.adj)
+  setp(props.FLASH_MANUAL_OUTPUT, flash_prev.out)
+end
+
 local shoot_since = 0                         -- when shooting (re)started: the flash is still filling up
 local function apply_recipe()
   shoot_since = get_tick_count()
@@ -1021,6 +1050,7 @@ local function apply_recipe()
   apply_curve(is_double())
   pcall(set_ev, r.ev96)
   setp(props.FLASH_MODE, r.flash_i)
+  apply_flash_level()
   if r.iso_i and set_iso_mode then pcall(set_iso_mode, r.iso_i) end   -- 0 = Auto (resets after a fixed-ISO film)
   if AUTO_COLOR then
     setp(props.WB_MODE, r.wb_i)
@@ -1605,8 +1635,8 @@ local function wait_flash(fm)
       sleep_watching(left); fwait = fwait + left
     end
   end
-  half_log(string.format("flash film=%s mode=%s ready=%s wait=%dms tv=%d", recipes[st.recipe].id,
-    tostring(props.FLASH_MODE and get_prop(props.FLASH_MODE)), bright and "not-needed" or tostring(fready), fwait, tv))
+  half_log(string.format("flash film=%s level=%s mode=%s ready=%s wait=%dms tv=%d", recipes[st.recipe].id,
+    locked() and "AUTO" or FLASH_LEVELS[st.flash], tostring(props.FLASH_MODE and get_prop(props.FLASH_MODE)), bright and "not-needed" or tostring(fready), fwait, tv))
 end
 
 -- The script presses the shutter itself (keys are ours in ALT mode).
@@ -1647,6 +1677,7 @@ local function take_photo()
   -- charged - the mod presses the shutter itself, so Canon would not wait for it.
   local fm = recipes[st.recipe].flash_i
   setp(props.FLASH_MODE, fm)
+  apply_flash_level()
   press("shoot_half")
   -- focus/exposure not confirmed in 3 s: a full press still takes the picture (like a
   -- disposable camera), a half-press alone does not
@@ -1844,6 +1875,7 @@ while true do
       clear_all(); cls()
       pcall(set_draw_title_line, 1)
       exit_alt()
+      restore_flash_level()
       restore_curve()                    -- the user's own CHDK curve setting
       print("CanonMod stopped.")
       break

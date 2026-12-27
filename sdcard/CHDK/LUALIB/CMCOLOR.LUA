@@ -16,10 +16,6 @@ return {
     { name = "NAVY", c = { r = 8, g = 29, b = 55 }, dark = true }, -- dE 0.4
     { name = "BURGUNDY", c = { r = 78, g = 20, b = 23 }, dark = true }, -- dE 2.5
     { name = "RED", c = { r = 268, g = 33, b = 29 }, dark = true }, -- dE 0.9
-    { name = "GREEN", c = { r = 18, g = 201, b = 41 }, dark = true }, -- dE 1.2
-    { name = "BLUE", c = { r = 16, g = 76, b = 205 }, dark = true }, -- dE 0.7
-    { name = "GOLD", c = { r = 396, g = 480, b = 57 }, dark = false }, -- dE 0.9
-    { name = "LEMON", c = { r = 393, g = 738, b = 102 }, dark = false }, -- dE 0.4
     { name = "UMBER", c = { r = 29, g = 21, b = 6 }, dark = true }, -- dE 1.4
     { name = "CSEDGE", c = { r = 477, g = 496, b = 109 }, dark = false, hidden = true }, -- dE 0.0
     { name = "CSRIM", c = { r = 98, g = 72, b = 29 }, dark = true, hidden = true }, -- dE 1.8

@@ -80,8 +80,10 @@ fi
 
 # ---- 3. patched build
 cp "$HERE/raw_merge.c" "$B/chdk/modules/raw_merge.c"
+cp "$HERE/raw_scale.h" "$B/chdk/modules/raw_scale.h"
 build canonmod
 git -C "$B/chdk" checkout --quiet -- modules/raw_merge.c
+rm -f "$B/chdk/modules/raw_scale.h"
 head -c 4 "$B/_rawop.canonmod.flt" | grep -q CFLA || die "patched module is not a CHDK flat module"
 
 # every core function the patched module imports must already be imported by

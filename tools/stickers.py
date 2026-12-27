@@ -5,8 +5,10 @@
   python3 tools/stickers.py --sheet out.png   # also make a preview sheet
 
 How it works
-  1. SVG is rendered by headless Chrome (transparent background); PNG used as is.
-  2. Scaled to HEIGHT pixels tall (the camera draws each pixel as a 4x4 block).
+  1. SVG is rendered by headless Chrome (transparent background). PNG is used as
+     is; a PNG with no transparency (art on plain white) gets its white background
+     cut out: only white that touches the image edge, so white inside the art stays.
+  2. Scaled to HEIGHT pixels tall (the camera draws each pixel as an 8x8 block).
   3. Every pixel snaps to the nearest frame colour in recipes/colors.json
      (WHITE/BLACK exact; others use the CMCOLOR estimates/calibration).
      Mostly transparent pixels are dropped.
@@ -15,6 +17,13 @@ How it works
         C <i> <colour name>            one per colour used
         <y>:<x>,<len>,<i>;<x>,<len>,<i>;...   one line per non-empty row
 
+  5. Every sticker also gets NAME.OVL: the same art rendered smooth at full size
+     (STICKER_PX tall, one colour per 2x2 sensor block). With the CanonMod module the
+     camera paints that one in C; the .STK stays as the stock-module fallback and
+     for the sticker's size and placement.
+  6. stickers/sizes.json: per sticker, "size" (x the normal height: the art is rendered
+     that much taller, and the camera draws every sticker pixel the same size, so it
+     comes out bigger) and "lift" (raise it by that share of its height; STK line "L n").
 Design tips: bold shapes, black outlines, few colours from colors.json, no thin lines.
 """
 import argparse
@@ -30,7 +39,8 @@ SRC = ROOT / "stickers"
 OUT = ROOT / "sdcard" / "CHDK" / "DATA" / "STK"
 COLORS = ROOT / "recipes" / "colors.json"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-HEIGHT = 64          # sticker pixels tall; x4 on the photo = 256 px (~10% of the height)
+HEIGHT = 64          # sticker pixels tall; the camera draws each as an 8x8 block
+STICKER_PX = HEIGHT * 8   # 512 px on the photo (~21% of the height): CMFRAME STICKER_PERMILLE = 210
 MAX_W = 256
 
 
@@ -59,14 +69,41 @@ def render_svg(svg: Path, px_h: int) -> Image.Image:
     return im.resize((round(w / scale), px_h), Image.LANCZOS)
 
 
-def load_art(path: Path) -> Image.Image:
+def cutout(im: Image.Image, near_white=250) -> Image.Image:
+    """art on plain white (no transparency): the white that touches the image edge
+    becomes transparent; white inside the art (highlights, a white fill) stays"""
+    from PIL import ImageChops, ImageDraw
+    if im.mode == "RGBA" and im.getextrema()[3][0] < 255:
+        return im                                   # already has a transparent background
+    rgb = im.convert("RGB")
+    r, g, b = rgb.point(lambda v: 255 if v >= near_white else 0).split()
+    mask = ImageChops.darker(ImageChops.darker(r, g), b)    # 255 only where all three are near white
+    w, h = mask.size
+    px = mask.load()
+    edge = [(x, 0) for x in range(w)] + [(x, h - 1) for x in range(w)] + \
+           [(0, y) for y in range(h)] + [(w - 1, y) for y in range(h)]
+    for xy in edge:                                 # 255 = white, 128 = white reached from the edge
+        if px[xy] == 255:
+            ImageDraw.floodfill(mask, xy, 128)
+    alpha = mask.point(lambda v: 0 if v == 128 else 255)
+    out = rgb.convert("RGBA")
+    out.putalpha(alpha)
+    return out
+
+
+def art_image(path: Path, px_h: int) -> Image.Image:
+    """the sticker art, cropped to what is drawn, px_h pixels tall"""
     if path.suffix.lower() == ".svg":
-        return render_svg(path, HEIGHT)
-    im = Image.open(path).convert("RGBA")
-    bbox = im.getbbox()
+        return render_svg(path, px_h)
+    im = cutout(Image.open(path))
+    bbox = im.getchannel("A").getbbox()
     if bbox:
         im = im.crop(bbox)
-    return im.resize((max(1, round(im.width * HEIGHT / im.height)), HEIGHT), Image.LANCZOS)
+    return im.resize((max(1, round(im.width * px_h / im.height)), px_h), Image.LANCZOS)
+
+
+def load_art(path: Path) -> Image.Image:
+    return art_image(path, HEIGHT)
 
 
 def palette():
@@ -114,9 +151,9 @@ def svg_colours(path: Path, pal):
     return [p for p in pal if p[0] in names]
 
 
-def encode(im: Image.Image, pal, only=None):
-    if im.width > MAX_W:
-        raise SystemExit(f"sticker too wide ({im.width}px > {MAX_W}); make the art less wide")
+def encode(im: Image.Image, pal, only=None, max_w=MAX_W):
+    if im.width > max_w:
+        raise SystemExit(f"sticker too wide ({im.width}px > {max_w}); make the art less wide")
     pal = only or main_colours(im, pal, min_share=0.08)
     cache, names, rows = {}, [], []
     px = im.load()
@@ -154,12 +191,25 @@ def decode_preview(text: str, pal) -> Image.Image:
             _, i, n = ln.split(" ", 2)
             cols[int(i)] = rgb[n]
             continue
+        if ":" not in ln:                    # L (lift) and other header lines
+            continue
         y, runs = ln.split(":")
         for run in runs.split(";"):
             x, n, i = (int(v) for v in run.split(","))
             for xx in range(x, x + n):
                 im.putpixel((xx, int(y)), cols[i] + (255,))
     return im
+
+
+def write_smooth(art: Path, dest: Path, size: float = 1.0) -> int:
+    """the sticker at full photo size (STICKER_PX x size tall), as an OVL the module paints"""
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    import wedding_frames as WF                     # shared OVL helpers (blocks, palette, writer)
+    big = art_image(art, round(STICKER_PX * size / 2) * 2)
+    rgb, op = WF.blocks(big)
+    pal = WF.make_palette(rgb, op, 24)
+    return WF.write_ovl(dest, WF.raw_fractions(pal), [((0, 0), WF.index(rgb, op, pal))]) // 1024
 
 
 def main():
@@ -169,12 +219,22 @@ def main():
     pal = palette()
     OUT.mkdir(parents=True, exist_ok=True)
     arts = sorted(p for p in SRC.iterdir() if p.suffix.lower() in (".svg", ".png"))
+    sizes = json.loads((SRC / "sizes.json").read_text()) if (SRC / "sizes.json").exists() else {}
     index, previews = [], []
     for p in arts:
         name = p.stem.upper().replace("-", "").replace("_", "")[:8]
         only = svg_colours(p, pal) if p.suffix.lower() == ".svg" else None
-        text, used, nruns = encode(load_art(p), pal, only)
+        opt = sizes.get(p.stem, {})
+        size = float(opt.get("size", 1.0))
+        h = round(HEIGHT * size)
+        text, used, nruns = encode(art_image(p, h), pal, only, max_w=round(MAX_W * size))
+        lift = round(h * float(opt.get("lift", 0)))
+        if lift:                                     # raise it on the photo (sticker pixels)
+            head, rest = text.split("\n", 1)
+            text = f"{head}\nL {lift}\n{rest}"
         (OUT / f"{name}.STK").write_text(text, newline="\r\n")
+        kb = write_smooth(p, OUT / f"{name}.OVL", size)    # smooth version, painted by the module
+        print(f"{'':20}    {name}.OVL  {kb} KB smooth")
         index.append(name)
         previews.append((name, decode_preview(text, pal)))
         print(f"{p.name:20} -> {name}.STK  {nruns:4} runs  colours: {', '.join(used)}")

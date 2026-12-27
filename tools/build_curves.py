@@ -128,7 +128,9 @@ def main() -> None:
     ap.add_argument("--preview", type=Path)
     ap.add_argument("--recipe")
     a = ap.parse_args()
-    recipes = json.loads(SRC.read_text())["recipes"]
+    sys.path.insert(0, str(ROOT / "tools"))
+    from looks import load_recipes               # "base" resolved: a look's curve is its own recipe's
+    recipes = load_recipes(SRC)
     if a.preview:
         preview(a.preview, recipes, a.recipe)
         return
@@ -136,6 +138,10 @@ def main() -> None:
     for i, r in enumerate(recipes):
         write_cvf(OUT / curve_file_name(i), curves_for(r))
     print(f"{len(recipes)} film curves -> {OUT.relative_to(ROOT)}")
+    grades = {k: g for k, g in json.loads(SRC.read_text()).get("grades", {}).items() if not k.startswith("_")}
+    for key, g in grades.items():                # e.g. doubleExposure -> CMXP.CVF (cross process)
+        write_cvf(OUT / g["curve"], curves_for(g))
+        print(f"grade {key} ({g['name']}) -> {g['curve']}")
 
 
 if __name__ == "__main__":

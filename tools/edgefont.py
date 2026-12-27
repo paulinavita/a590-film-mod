@@ -80,5 +80,10 @@ def draw_text(img, x, yc, s, h, colour, stroke=0.15, anchor="l", adv=ADV):
     mask = big.resize((bw, bh), Image.LANCZOS)
     layer = Image.new("RGBA", (bw, bh), colour + (0,))
     layer.putalpha(mask)
-    img.alpha_composite(layer, (int(round(x - pad)), int(round(yc - h / 2 - pad))))
+    dx, dy = int(round(x - pad)), int(round(yc - h / 2 - pad))
+    # clip to the image: text may run off either edge (film edge print gets cut)
+    cx0, cy0 = max(0, -dx), max(0, -dy)
+    cx1, cy1 = min(bw, img.width - dx), min(bh, img.height - dy)
+    if cx1 > cx0 and cy1 > cy0:
+        img.alpha_composite(layer.crop((cx0, cy0, cx1, cy1)), (dx + cx0, dy + cy0))
     return w

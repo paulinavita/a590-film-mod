@@ -4,9 +4,6 @@
 @param a Boot screen
 @default a 1
 @range a 0 1
-@param b Disposable roll
-@default b 0
-@values b Off 24 27 36
 @param c Auto-set camera colours
 @default c 1
 @range c 0 1
@@ -21,7 +18,7 @@
 @values f Off On
 @param g Starting frame
 @default g 0
-@values g Recipe Film Instax Cinema Stamp Rounded Border Half None Wedding Bars
+@values g Recipe Retired Instax Cinema Stamp Rounded Border Half None Retired Bars
 @param h Auto-start shooting (sec)
 @default h 5
 @range h 0 30
@@ -44,7 +41,7 @@
 --
 --  FILM SCREEN            < >  film      ZOOM  jump group
 --                         ^ v  frame     SET/shutter  shoot    MENU  more
---  MORE (MENU)            colour, sticker, date, new roll, quit
+--  MORE (MENU)            colour, sticker, date, film tone, half frame, double, quit
 --
 --  UI rules (from testing on the camera):
 --    * redraw only the part that changed (full redraws are slow -> missed keys)
@@ -58,8 +55,9 @@ local frame   = require "cmframe"
 local colors  = require "cmcolor"
 local props   = require "propcase"
 
+-- the boot screen shows only on a card with the boot picture (DATA/BOOT.BIN or BOOTR.BIN);
+-- a card made without it (tools/sdcard.sh NEUTRAL=1) starts straight on the film screen
 local SHOW_BOOT    = (a == 1)
-local ROLL_LEN     = ({ [0] = 0, 24, 27, 36 })[b] or 0
 local AUTO_COLOR   = (c == 1)
 local RAW_STAMP    = (d == 1)
 local BORDER_PCT   = e
@@ -69,19 +67,27 @@ local AUTO_SECS    = h
 
 -- CHDK script colours (256 + index): see core/gui_draw.h
 local TRANSP, BLACK, WHITE, RED, GREEN, GREY, YELLOW = 256, 257, 258, 259, 262, 268, 271
-local RED_DK, GREY_DK, GREY_LT, YELLOW_DK = 260, 269, 270, 272
+local RED_DK, GREY_DK, GREY_LT, YELLOW_DK, YELLOW_LT = 260, 269, 270, 272, 273
 
 local STATE_FILE = "A/CHDK/DATA/CANONMOD.TXT"
 local LOG_FILE   = "A/CHDK/LOGS/ROLL.CSV"
 local STK_DIR    = "A/CHDK/DATA/STK/"
 local CLOCK_FILE = "A/CHDK/DATA/CMCLOCK.TXT"   -- "Y M D h m s": last known good time
 
+local function file_exists(path)
+  local f = io.open(path, "r")
+  if not f then return false end
+  f:close()
+  return true
+end
+
 local SW, SH = 360, 240
 pcall(function() SW = get_gui_screen_width(); SH = get_gui_screen_height() end)
 
 -- ------------------------------------------------------------ groups
-local GROUPS = { "Warm", "Vivid", "Muted", "Cool", "Black & White" }
-local GROUP_TAB = { Warm = "WARM", Vivid = "VIVID", Muted = "MUTED", Cool = "COOL", ["Black & White"] = "B&W" }
+local GROUPS = { "Warm", "Vivid", "Muted", "Cool", "Black & White", "Wedding" }
+local GROUP_TAB = { Warm = "WARM", Vivid = "VIVID", Muted = "MUTED", Cool = "COOL", ["Black & White"] = "B&W",
+                    Wedding = "WED" }
 
 local function group_of(i) return recipes[i].group or "Warm" end
 local function group_index(name)
@@ -98,6 +104,17 @@ local function pos_in_group(i)
     end
   end
   return n, total
+end
+-- a card built without some looks (tools/sdcard.sh NEUTRAL=1: no Wedding looks) has no
+-- tab for a group with no film in it
+do
+  local keep = {}
+  for gi = 1, #GROUPS do
+    for k = 1, #recipes do
+      if recipes[k].group == GROUPS[gi] then keep[#keep + 1] = GROUPS[gi]; break end
+    end
+  end
+  GROUPS = keep
 end
 local function first_of_group(gi)
   for k = 1, #recipes do if recipes[k].group == GROUPS[gi] then return k end end
@@ -120,28 +137,59 @@ local sticker_cache = { name = nil, data = nil }
 
 -- ------------------------------------------------------------ state
 local BOOT_RECIPE = "party"                      -- film selected at every power-on
-local st = { recipe = 1, roll = 1, shot = 0, date = DATE_DEFAULT, design = DESIGN_DEFAULT, paper = 0, sticker = 0,
+local st = { recipe = 1, roll = 1, shot = 0, date = DATE_DEFAULT,
+             -- a retired starting frame (parameter) falls back to the film's own
+             design = frame.pickable(frame.DESIGNS[DESIGN_DEFAULT]) and DESIGN_DEFAULT or 0, paper = 0, sticker = 0,
              halfprint = 1, hwait = 0, hpair = 0,    -- hwait: an A is waiting for its B
-             curves = 1 }                            -- film tone curve (CHDK custom RGB curve) on/off
+             curves = 1,                             -- film tone curve (CHDK custom RGB curve) on/off
+             half = 0 }                              -- HALF FRAME yes/no (MORE); halves always print in camera
 
+-- The film, frame colour and sticker are ALSO saved by name (NAMES_FILE): list
+-- positions shift when the shelf, the colours or the stickers change, names do not.
+local NAMES_FILE = "A/CHDK/DATA/CMNAMES.TXT"
+local saved_names = nil        -- read at start: { FILM = id, PAPER = name, STICKER = name }
 local function load_state()
   local fh = io.open(STATE_FILE, "r")
   if not fh then return end
   local r, roll, shot, dt, ds, pp, sk, hp = fh:read("*n", "*n", "*n", "*n", "*n", "*n", "*n", "*n")
-  if hp == 0 or hp == 1 then st.halfprint = hp end
+  -- hp (old "half print: in camera / phone app") is ignored: halves always print in camera
   local hw, hn = fh:read("*n", "*n")
   if hw == 0 or hw == 1 then st.hwait = hw end
   if hn and hn >= 0 then st.hpair = hn end
   local cv = fh:read("*n")
   if cv == 0 or cv == 1 then st.curves = cv end
+  local hf = fh:read("*n")
+  if hf == 0 or hf == 1 then st.half = hf end
   fh:close()
   if r and r >= 1 and r <= #recipes then st.recipe = r end
   if roll then st.roll = roll end
   if shot then st.shot = shot end
   if dt == 0 or dt == 1 then st.date = dt end
   if ds and ds >= 0 and ds <= #frame.DESIGNS then st.design = ds end
+  -- half frame is a MORE option now, and the painted film strip is gone: a saved
+  -- "half" or "film" frame choice goes back to the film's own frame
+  if not frame.pickable(frame.DESIGNS[st.design]) then st.design = 0 end
   if pp and pp >= 0 then st.paper = pp end
   if sk and sk >= 0 and sk <= #STICKERS then st.sticker = sk end
+  -- names win over positions (a removed colour or sticker falls back to none)
+  local nf = io.open(NAMES_FILE, "r")
+  if nf then
+    saved_names = {}
+    for line in nf:lines() do
+      local k, v = string.match(line, "^(%u+)=(.*)$")
+      if k then saved_names[k] = v end
+    end
+    nf:close()
+    local function find(list, name, field)
+      for i = 1, #list do if (field and list[i][field] or list[i]) == name then return i end end
+      return 0
+    end
+    if saved_names.FILM and saved_names.FILM ~= "" then
+      local i = find(recipes, saved_names.FILM, "id"); if i > 0 then st.recipe = i end
+    end
+    if saved_names.PAPER then st.paper = find(colors.model, saved_names.PAPER, "name") end
+    if saved_names.STICKER then st.sticker = find(STICKERS, saved_names.STICKER) end
+  end
 end
 
 local function save_state()
@@ -150,8 +198,16 @@ local function save_state()
   if fh then
     fh:write(st.recipe, "\n", st.roll, "\n", st.shot, "\n", st.date, "\n",
              st.design, "\n", st.paper, "\n", st.sticker, "\n", st.halfprint, "\n",
-             st.hwait, "\n", st.hpair, "\n", st.curves, "\n")
+             st.hwait, "\n", st.hpair, "\n", st.curves, "\n", st.half, "\n")
     fh:close()
+  end
+  local pal = colors.model                                -- names are the same in every palette
+  local nf = io.open(NAMES_FILE, "w")
+  if nf then
+    nf:write("FILM=", recipes[st.recipe] and recipes[st.recipe].id or "", "\n",
+             "PAPER=", (st.paper >= 1 and pal[st.paper]) and pal[st.paper].name or "DEFAULT", "\n",
+             "STICKER=", STICKERS[st.sticker] or "NONE", "\n")
+    nf:close()
   end
 end
 
@@ -160,15 +216,21 @@ end
 -- painting. The user's own CHDK curve setting is put back on QUIT.
 local CURVE_DIR = "A/CHDK/CURVES/"
 local curve_prev = nil
-local function apply_curve()
+-- Double exposures: a cross-processed grade instead of the film's own curve
+-- (recipes/recipes.json grades.doubleExposure -> tools/build_curves.py). Not on
+-- black-and-white films (My Colors B/W = 3): there it would only tint the grey.
+local DOUBLE_CURVE = "CMXP.CVF"
+local function apply_curve(double)
   if not curve_prev then
     local ok1, state = pcall(get_curve_state)
     local ok2, file = pcall(get_curve_file)
     curve_prev = { state = ok1 and state or 0, file = ok2 and file or "" }
   end
   local r = recipes[st.recipe]
-  if (st.curves == 1 or r.locked) and r.curve then
-    pcall(set_curve_file, CURVE_DIR .. r.curve)
+  local file = r.curve
+  if double and r.mycol_i ~= 3 then file = DOUBLE_CURVE end   -- cross process on doubles
+  if (st.curves == 1 or r.locked) and file then
+    pcall(set_curve_file, CURVE_DIR .. file)
     pcall(set_curve_state, 1)                      -- 1 = custom curve
   else
     pcall(set_curve_state, 0)
@@ -194,8 +256,13 @@ end
 -- timings for field tests: A/CHDK/LOGS/CMHALF.LOG
 local function half_log(line)
   local ok, mv = pcall(get_vbatt)               -- battery voltage (mV) with every line
+  -- free memory (KB) and the biggest free block: when it runs out, files and the
+  -- module's buffers fail (no logs, no smooth art, no LED date)
+  local okm, mi = pcall(get_meminfo)
+  local mem = (okm and type(mi) == "table" and mi.free_size) and
+    string.format(" mem %dK/%dK", mi.free_size / 1024, (mi.free_block_max_size or 0) / 1024) or ""
   local fh = io.open("A/CHDK/LOGS/CMHALF.LOG", "a")
-  if fh then fh:write(line, string.format(" | batt %dmV", ok and mv or 0), "\n"); fh:close() end
+  if fh then fh:write(line, string.format(" | batt %dmV", ok and mv or 0), mem, "\n"); fh:close() end
 end
 
 -- ------------------------------------------------------------ helpers
@@ -237,8 +304,10 @@ local function locked() return recipes[st.recipe].locked end   -- film with a fi
 
 local function frame_style()
   if locked() then return recipes[st.recipe].frame end
-  if st.design > 0 then return frame.DESIGNS[st.design] end
-  return recipes[st.recipe].frame or "film"
+  if st.half == 1 then return "half" end
+  local s = (st.design > 0) and frame.DESIGNS[st.design] or recipes[st.recipe].frame or "border"
+  if s == "film" or s == "half" then s = "border" end   -- no painted film strip any more
+  return s
 end
 
 local function palette()
@@ -283,19 +352,61 @@ end
 
 local FRAME_NAMES = { film = "FILM STRIP", instax = "INSTAX", cinema = "CINEMA", stamp = "STAMP",
                       rounded = "ROUNDED", border = "BORDER", half = "HALF FRAME", none = "NO FRAME",
-                      wedding = "WEDDING", bars = "WHITE BARS", cinestill = "CINESTILL (FIXED)" }
+                      bars = "BARS", cinestill = "CINESTILL (FIXED)",
+                      receipt = "RECEIPT", viewfinder = "VIEWFINDER", strip = "PHOTO STRIP" }   -- no colours in names: FRAME COLOUR is separate
 
 -- HALF FRAME: every exposure is one portrait half (A, B, A, B...). Two halves
 -- make one frame, so a roll holds twice as many exposures.
-local function is_half() return frame_style() == "half" end
-local function roll_len() if is_half() then return ROLL_LEN * 2 end return ROLL_LEN end
+-- two-shot designs: HALF FRAME (side by side) and the two-photo art frames RECEIPT
+-- and STRIP (stacked slots). All use the same A/B counter, the waiting-A file and
+-- the in-camera join.
+local function is_half() local s = frame_style(); return s == "half" or frame.ART2[s] ~= nil end
+local function idiv(a, b) local q = a / b; return q - q % 1 end   -- whole numbers, also off-camera
 -- frame number + letter of the NEXT exposure in this roll
 -- Half frames have their OWN counter: the first half frame is always A, the
--- next always B, whatever the roll count was when you switched to half frame.
+-- next always B, whatever was shot before you switched to half frame.
 local function half_pos()
   if st.hwait == 1 then return st.hpair, "B" end
   return st.hpair + 1, "A"
 end
+
+-- DOUBLE EXPOSURE: two shots blended into ONE photo, like a film camera that
+-- does not advance. Shot 1 is saved as RAW and kept; shot 2 is blended with it
+-- (per-pixel LIGHTEN, so two good exposures never burn out) in the raw hook.
+-- Kept in its own file so CANONMOD.TXT keeps its layout; the waiting shot 1
+-- survives playback, MENU and power-off. Not offered on a locked film (CineStill)
+-- or on half frame, which already uses two shots per picture.
+local DOUBLE_FILE = "A/CHDK/DATA/CMDOUBLE.TXT"
+local DOUBLE_MODE = 0                    -- 0 = lighten (max), 1 = average
+local dbl = { on = 0, a = nil, j = nil } -- on: the option; a: RAW path of the waiting shot 1; j: its own JPEG
+do
+  local fh = io.open(DOUBLE_FILE, "r")
+  if fh then
+    for line in fh:lines() do
+      if line == "ON" then dbl.on = 1 end
+      if string.sub(line, 1, 2) == "A/" then dbl.a = line end
+      if string.sub(line, 1, 4) == "JPG=" then dbl.j = string.sub(line, 5) end
+    end
+    fh:close()
+  end
+end
+local function save_double()
+  pcall(os.mkdir, "A/CHDK/DATA")
+  local fh = io.open(DOUBLE_FILE, "w")
+  if fh then fh:write((dbl.on == 1) and "ON" or "OFF", "\n", dbl.a or "", "\n", dbl.j and ("JPG=" .. dbl.j .. "\n") or ""); fh:close() end
+end
+-- give up on a waiting shot 1: its RAW goes, its own JPEG STAYS on the card (and gets
+-- its ROLL.CSV row, which is only written once we know the JPEG is not being removed)
+local function dbl_forget()
+  if dbl.a then pcall(os.remove, dbl.a) end
+  local n = dbl.j and tonumber(string.match(dbl.j, "IMG_(%d+)"))
+  if n then log_shot(n, "D1") end
+  dbl.a, dbl.j = nil, nil
+  save_double()
+end
+-- a locked look (CineStill, the Wedding looks) switches double exposure off: MORE hides
+-- the option and a shot 1 still waiting is kept as a normal photo
+local function is_double() return dbl.on == 1 and RAW_STAMP and not locked() and not is_half() end
 
 -- ------------------------------------------------------------ drawing primitives
 local function fill(x1, y1, x2, y2, col) draw_rect_filled(x1, y1, x2, y2, col, col) end
@@ -353,11 +464,21 @@ local function frame_icon(x, y, style, paper_dark)
   elseif style == "half" then
     fill(x, y, x + 10, y + 36, pc); fill(x + 38, y, x + 48, y + 36, pc)
     draw_line(x + 24, y, x + 24, y + 36, pc)
-  elseif style == "wedding" then                   -- red / green / blue ribbons + gold title
-    fill(x, y, x + 48, y + 5, WHITE); fill(x, y + 31, x + 48, y + 36, WHITE)
-    fill(x, y, x + 5, y + 36, RED); fill(x + 43, y, x + 48, y + 36, GREEN)
-    fill(x + 14, y + 1, x + 34, y + 5, YELLOW)
-    for k = 0, 4 do fill(x + 12 + k * 6, y + 30, x + 14 + k * 6, y + 34, BLACK) end
+  elseif style == "receipt" then                   -- cream strip on black, two slots stacked
+    fill(x, y, x + 15, y + 36, BLACK); fill(x + 33, y, x + 48, y + 36, BLACK)
+    fill(x + 15, y, x + 33, y + 36, YELLOW_LT)
+    fill(x + 18, y + 8, x + 30, y + 16, GREY); fill(x + 18, y + 19, x + 30, y + 27, GREY)
+    for k = 0, 4 do fill(x + 18 + k * 3, y + 30, x + 19 + k * 3, y + 34, BLACK) end
+  elseif style == "strip" then                     -- off-white strip, two photos stacked, script title
+    fill(x, y, x + 13, y + 36, GREY_LT); fill(x + 35, y, x + 48, y + 36, GREY_LT)
+    fill(x + 13, y, x + 35, y + 36, WHITE)
+    fill(x + 16, y + 2, x + 32, y + 13, GREY_DK); fill(x + 16, y + 15, x + 32, y + 26, GREY_DK)
+    fill(x + 18, y + 30, x + 30, y + 32, BLACK)
+  elseif style == "viewfinder" then                -- dark film border, orange edge print, mode bar
+    fill(x, y, x + 48, y + 5, BLACK); fill(x, y + 29, x + 48, y + 36, BLACK)
+    fill(x, y, x + 4, y + 36, BLACK); fill(x + 44, y, x + 48, y + 36, BLACK)
+    fill(x + 1, y + 10, x + 2, y + 24, YELLOW_DK); fill(x + 46, y + 10, x + 47, y + 24, YELLOW_DK)
+    fill(x + 18, y + 31, x + 30, y + 32, YELLOW)
   elseif style == "stamp" or style == "rounded" or style == "border" then
     fill(x, y, x + 48, y + 3, pc); fill(x, y + 33, x + 48, y + 36, pc)
     fill(x, y, x + 3, y + 36, pc); fill(x + 45, y, x + 48, y + 36, pc)
@@ -431,6 +552,18 @@ local function settle()
 end
 
 -- boot: the wedding rings, CANONMOD, a joke line, a gold loading bar
+-- CHDK's own display (free space, battery, clock, temperature, curves) draws over
+-- the top and bottom of our full screens: off while one shows, then back as it was.
+-- osd_off() returns what to give osd_back(); nil = it was already off.
+local function osd_off()
+  local ok, v = pcall(get_config_value, 2001)        -- show_osd (CHDK/LUALIB/GEN/cnf_osd.lua)
+  if ok and type(v) == "number" and v ~= 0 then pcall(set_config_value, 2001, 0); return v end
+  return nil
+end
+local function osd_back(v)
+  if v then pcall(set_config_value, 2001, v) end
+end
+
 local function boot_screen()
   -- wait for Canon to finish its own power-on repaint (it wiped a screen drawn
   -- earlier), then draw once; only the gold bar animates.
@@ -440,6 +573,7 @@ local function boot_screen()
   local tag = TAGLINES[(get_tick_count() % #TAGLINES) + 1]
   local bx1, bx2, by, bar_bg, bar_fg = 110, SW - 110, 222, GREY_DK, YELLOW
   local steps, step_ms = 8, 150
+  local osd = osd_off()
   local pic = boot_picture()
   if pic then                                        -- the wedding picture, full screen
     bx1, bx2, by, bar_bg, bar_fg = 140, SW - 140, 234, GREY_LT, RED
@@ -465,6 +599,7 @@ local function boot_screen()
     fill(bx1, by, bx1 + (bx2 - bx1) * i / steps, by + 2, bar_fg)
     sleep(step_ms)
   end
+  osd_back(osd)
   half_log(string.format("boot screen draw %dms%s", drawn, pic and " (picture)" or ""))
 end
 
@@ -489,8 +624,45 @@ local function wrap_recipe(i)
   return i
 end
 
+-- a finished look (recipe.icon): its frame style instead of a canister, same box
+local function draw_look(cx, top, w, h, r, dim)
+  local x1, x2, y2 = cx - w / 2, cx + w / 2, top + h
+  local m = w / 8 + 1                                                 -- margin inside the paper
+  local slot = dim and GREY or GREY_DK
+  if r.icon == "viewfinder" then                                      -- dark body, window with a thirds grid
+    fill(x1, top, x2, y2, BLACK)
+    draw_rect(x1, top, x2, y2, GREY_DK)                               -- the body's edge: visible on black
+    local wy1, wy2 = top + h / 8, top + h * 5 / 8
+    fill(x1 + 2, wy1, x2 - 2, wy2, dim and GREY_DK or GREY)
+    draw_line(x1 + 2 + (w - 4) / 3, wy1, x1 + 2 + (w - 4) / 3, wy2, GREY_LT)
+    draw_line(x1 + 2 + (w - 4) * 2 / 3, wy1, x1 + 2 + (w - 4) * 2 / 3, wy2, GREY_LT)
+    draw_line(x1 + 2, wy1 + (wy2 - wy1) / 2, x2 - 2, wy1 + (wy2 - wy1) / 2, GREY_LT)
+    fill(cx - w / 5, top + h * 11 / 16, cx + w / 5, top + h * 11 / 16 + 1, dim and YELLOW_DK or YELLOW)
+    draw_rect(cx - w / 10, top + h * 13 / 16, cx + w / 10, top + h * 13 / 16 + w / 5, dim and YELLOW_DK or YELLOW)
+    return
+  end
+  local paper = dim and GREY_LT or WHITE                              -- (the screen has no cream: 273 is yellow)
+  fill(x1, top, x2, y2, paper)
+  local s1, s2 = top + h / 6, top + h * 7 / 16                        -- two photo slots, stacked
+  local sh = h / 4 - 1
+  fill(x1 + m, s1, x2 - m, s1 + sh, slot)
+  fill(x1 + m, s2, x2 - m, s2 + sh, slot)
+  if r.icon == "receipt" then
+    for x = x1, x2 - 2, 4 do fill(x, top, x + 1, top + 1, BLACK); fill(x + 2, y2 - 1, x + 3, y2, BLACK) end  -- torn edges
+    fill(x1 + m, top + 4, x2 - m, top + 5, BLACK)                     -- the title
+    for k = 0, 5 do                                                   -- barcode
+      local bx = x1 + m + k * (w - 2 * m) / 6
+      fill(bx, y2 - h / 8, bx + 1 + k % 2, y2 - 3, BLACK)
+    end
+  else                                                                -- strip: edge marks + script line
+    for k = 0, 2 do fill(x1 + 1, s1 + k * h / 4, x1 + 2, s1 + k * h / 4 + 2, GREY) end
+    fill(x1 + m + 2, y2 - h / 6, x2 - m - 2, y2 - h / 6 + 1, BLACK)
+  end
+end
+
 -- a film canister: centre x, top y, width, height; dim = a neighbour on the shelf
 local function draw_can(cx, top, w, h, r, dim, notext)
+  if r.icon then return draw_look(cx, top, w, h, r, dim) end
   local hw = w / 2
   local band = CAN_COL[r.can] or YELLOW
   local body = GREY_LT
@@ -548,7 +720,8 @@ local function draw_film()
     x = x + 10
   end
   local r = recipes[i]
-  text_c(Y_GROUP, spaced(GROUP_TAB[group_of(i)] or ""), YELLOW_DK, BLACK, 1)
+  -- the camera this film is paired with ("CONTAX T3", plain: spaced letters were hard to read)
+  text_c(Y_GROUP, r.model and string.upper(r.model) or spaced(GROUP_TAB[group_of(i)] or ""), YELLOW_DK, BLACK, 1)
   text_c(Y_NAME, r.name, WHITE, BLACK, 2)
   text_c(Y_DESC, r.tagline or "", GREY_LT, BLACK, 1)
 end
@@ -558,7 +731,9 @@ local function draw_frame_row()
   local style = frame_style()
   local parts = {}
   local pe = (not locked()) and paper_entry() or nil
-  if pe then parts[#parts + 1] = pe.name end
+  -- show the colour only when it isn't the frame's own (no "BARS + WHITE")
+  local own = ({ W = "WHITE", K = "BLACK" })[frame.DEFAULT_PAPER[style] or "W"]
+  if pe and pe.name ~= own then parts[#parts + 1] = pe.name end
   if sticker_name() and not locked() then parts[#parts + 1] = sticker_name() end
   local frame_txt = FRAME_NAMES[style] or style
   if #parts > 0 then frame_txt = frame_txt .. " + " .. table.concat(parts, " + ") end
@@ -615,13 +790,14 @@ local function keep_alt()        -- PRINT or anything else must not drop us out
 end
 
 -- ------------------------------------------------------------ MORE (options) screen
-local ALL_OPTS = { "colour", "sticker", "date", "tone", "halfprint", "roll", "quit" }
-local LOCKED_OPTS = { roll = true, quit = true }  -- a locked film (CineStill) can't be changed
+local ALL_OPTS = { "colour", "sticker", "date", "tone", "half", "double", "quit" }
+local LOCKED_OPTS = { quit = true }  -- a locked film (CineStill, the wedding looks) can't be changed
 local OPTS = {}
 local function build_opts()                      -- refilled each time MORE opens
   for k = #OPTS, 1, -1 do OPTS[k] = nil end
   for _, o in ipairs(ALL_OPTS) do
-    if not (o == "roll" and ROLL_LEN == 0) and (LOCKED_OPTS[o] or not locked()) then OPTS[#OPTS + 1] = o end
+    if not ((o == "double" or o == "half") and not RAW_STAMP) and
+       (LOCKED_OPTS[o] or not locked()) then OPTS[#OPTS + 1] = o end
   end
 end
 build_opts()
@@ -629,7 +805,8 @@ build_opts()
 local function opt_value(item)
   if item == "colour" then local pe = paper_entry(); return pe and pe.name or "DEFAULT" end
   if item == "sticker" then return sticker_name() or "NONE" end
-  if item == "halfprint" then return (st.halfprint == 1) and "IN CAMERA" or "PHONE APP" end
+  if item == "half" then return (st.half == 1) and "YES" or "NO" end
+  if item == "double" then return (dbl.on == 1) and "ON" or "OFF" end
   if item == "tone" then return (st.curves == 1) and "ON" or "OFF" end
   if item == "date" then
     if st.date == 0 then return "OFF" end
@@ -638,9 +815,8 @@ local function opt_value(item)
   return nil
 end
 
-local OPT_LABEL = { colour = "FRAME COLOUR", sticker = "STICKER", date = "DATE", halfprint = "HALF PRINT",
-                    tone = "FILM TONE",
-                    roll = "NEW ROLL", quit = "QUIT CANONMOD" }
+local OPT_LABEL = { colour = "FRAME COLOUR", sticker = "STICKER", date = "DATE", half = "HALF FRAME", double = "DOUBLE EXPOSURE",
+                    tone = "FILM TONE", quit = "QUIT CANONMOD" }
 
 -- MORE: same look as the film shelf (spaced title, yellow accent, key hints)
 local function draw_opt_row(i, sel)
@@ -704,15 +880,23 @@ local function options_page()
     elseif item == "sticker" and (dir ~= 0 or is_key("set")) then
       st.sticker = cycle(st.sticker, #STICKERS, (dir == 0) and 1 or dir); draw_opt_row(sel, sel)
     elseif item == "tone" and (dir ~= 0 or is_key("set")) then
-      st.curves = 1 - st.curves; apply_curve(); draw_opt_row(sel, sel)
-    elseif item == "halfprint" and (dir ~= 0 or is_key("set")) then
-      st.halfprint = 1 - st.halfprint; draw_opt_row(sel, sel)
+      st.curves = 1 - st.curves; apply_curve(is_double()); draw_opt_row(sel, sel)
+    elseif item == "half" and (dir ~= 0 or is_key("set")) then
+      st.half = 1 - st.half
+      st.hwait, st.hpair = 0, 0                        -- a waiting half A is dropped either way
+      if st.half == 1 and dbl.on == 1 then             -- half frame and double exposure don't mix
+        dbl.on = 0
+        if dbl.a then dbl_forget() end
+        save_double()
+      end
+      for i = 1, #OPTS do draw_opt_row(i, sel) end
+    elseif item == "double" and (dir ~= 0 or is_key("set")) then
+      dbl.on = 1 - dbl.on
+      if dbl.on == 0 and dbl.a then dbl_forget() end   -- shot 1 is dropped (its JPEG stays)
+      if dbl.on == 1 and st.half == 1 then st.half, st.hwait, st.hpair = 0, 0, 0 end
+      save_double(); for i = 1, #OPTS do draw_opt_row(i, sel) end
     elseif item == "date" and (dir ~= 0 or is_key("set")) then
       st.date = 1 - st.date; draw_opt_row(sel, sel)
-    elseif item == "roll" and is_key("set") then
-      st.roll = st.roll + 1; st.shot = 0; st.hwait = 0; st.hpair = 0
-      save_state()
-      return "back"
     elseif item == "quit" and is_key("set") then
       return "quit"
     end
@@ -756,7 +940,17 @@ end
 
 -- ------------------------------------------------------------ film screen loop
 -- returns "shoot" or "quit". auto_secs > 0: start by itself unless a key is pressed.
+-- No pcall around the shelf: CHDK's sleep / wait_click pause the script (a Lua
+-- yield), and Lua 5.1 cannot pause inside a pcall -> "attempt to yield across
+-- metamethod/C-call boundary", and the script stops at every start.
+local film_screen_body
 local function film_screen(auto_secs)
+  local osd = osd_off()
+  local r = film_screen_body(auto_secs)
+  osd_back(osd)
+  return r
+end
+film_screen_body = function(auto_secs)
   keep_alt()
   settle()
   local left = auto_secs or 0
@@ -775,10 +969,12 @@ local function film_screen(auto_secs)
     else
       if left > 0 then left = 0; draw_hint(0) end  -- any key stops the countdown
       local old_group = group_of(st.recipe)
+      local old_style = frame_style()
       if is_key("left") or is_key("right") then
         if is_key("right") then st.recipe = st.recipe + 1 else st.recipe = st.recipe - 1 end
         if st.recipe > #recipes then st.recipe = 1 end
         if st.recipe < 1 then st.recipe = #recipes end
+        st.design = 0                              -- a picked frame is for that film only: the next film shows its own
         if group_of(st.recipe) ~= old_group then draw_tabs() end
         draw_film(); draw_frame_row(); draw_hint(0)
       elseif is_key("zoom_in") or is_key("zoom_out") then
@@ -789,9 +985,11 @@ local function film_screen(auto_secs)
           if gi < 1 then gi = #GROUPS end
         until first_of_group(gi)
         st.recipe = first_of_group(gi)
+        st.design = 0                              -- the new film's own frame
         draw_tabs(); draw_film(); draw_frame_row(); draw_hint(0)
       elseif (is_key("up") or is_key("down")) and not locked() then
-        st.design = cycle(st.design, #frame.DESIGNS, is_key("down") and 1 or -1)
+        local dir = is_key("down") and 1 or -1
+        repeat st.design = cycle(st.design, #frame.DESIGNS, dir) until frame.pickable(frame.DESIGNS[st.design])
         draw_frame_row()
       elseif is_key("set") or is_key("print") or is_key("shoot_half") or is_key("shoot_full") then
         save_state(); return "shoot"
@@ -800,6 +998,12 @@ local function film_screen(auto_secs)
         save_state()
         if o == "quit" then return "quit" end
         draw_film_screen(0)
+      end
+      -- a two-photo frame (RECEIPT, PHOTO STRIP) pairs shot A with the next B: whichever
+      -- key changed the frame, moving to, from or between them drops a waiting A
+      local now_style = frame_style()
+      if now_style ~= old_style and (frame.ART2[old_style] or frame.ART2[now_style]) and st.half ~= 1 then
+        st.hwait, st.hpair = 0, 0
       end
     end
   end
@@ -814,7 +1018,7 @@ local shoot_since = 0                         -- when shooting (re)started: the 
 local function apply_recipe()
   shoot_since = get_tick_count()
   local r = recipes[st.recipe]
-  apply_curve()
+  apply_curve(is_double())
   pcall(set_ev, r.ev96)
   setp(props.FLASH_MODE, r.flash_i)
   if r.iso_i and set_iso_mode then pcall(set_iso_mode, r.iso_i) end   -- 0 = Auto (resets after a fixed-ISO film)
@@ -854,26 +1058,97 @@ do
   PASTE_OK = ok and r == true
   PASTE_TEST = string.format("pcall=%s result=%s", tostring(ok), tostring(r))
 end
+local TINT_OK = false      -- this module build paints tinted templates (*TINT*): the smooth stamp
+do
+  local ok, r = pcall(function()
+    if not raw_merge_start(0) then return false end
+    local yes = raw_merge_add_file("*TINT*?")
+    raw_merge_end()
+    return yes
+  end)
+  TINT_OK = ok and r == true
+end
+local SCALE_OK = false     -- this module build shrinks a photo into a slot (*SCALE*): PHOTO STRIP
+do
+  local ok, r = pcall(function()
+    if not raw_merge_start(0) then return false end
+    local yes = raw_merge_add_file("*SCALE*?")
+    raw_merge_end()
+    return yes
+  end)
+  SCALE_OK = ok and r == true
+end
+-- the part of every photo that goes into a slot when it is shrunk in (nil: 1:1 crop)
+local function fit_source(jw, jh)
+  return SCALE_OK and frame.two_source(frame_style(), jw, jh) or nil
+end
 local paste_job = nil      -- { path = RAW of A } while shooting B; .ok / .ms filled in the hook
 local half_other = nil     -- how CMFRAME treats the other half: nil = black, "keep", "gap"
 
 -- inside the raw hook: copy A's kept half (whole 8-pixel groups) into this shot
-local function paste_half_a()
-  local jl, jt = rawop.get_jpeg_left(), rawop.get_jpeg_top()
-  local jw, jh = rawop.get_jpeg_width(), rawop.get_jpeg_height()
-  local _, pw = frame.half_slice(jw, jh, "A")
-  local x = jl - jl % 8
-  local w = jl + pw - x
-  w = w + (8 - w % 8) % 8                 -- the few extra columns land in the gap, painted black after
+-- PHOTO STRIP (a frame with `fit`): shrink the middle of each photo into its slot.
+-- B first, in place (A's slot 1 covers part of B's middle), then A from its RAW.
+local function scale_two(jl, jt, jw, jh, src)
+  local s1, s2 = frame.two_slots(frame_style(), jw, jh)
+  local ex, ey = jl - jl % 2, jt - jt % 2           -- even: the Bayer pattern lines up
+  local function rect(t) return string.format("|%d|%d|%d|%d", ex + t[1], ey + t[2], t[3], t[4]) end
   local t0 = get_tick_count()
   local ok = raw_merge_start(0)
   if ok then
-    ok = raw_merge_add_file(string.format("*PASTE*|%s|%d|%d|%d|%d", paste_job.path, x, jt, w, jh))
+    ok = raw_merge_add_file("*SCALE*|-" .. rect(s2) .. rect(src))
+    if ok then ok = raw_merge_add_file("*SCALE*|" .. paste_job.path .. rect(s1) .. rect(src)) end
     raw_merge_end()
   end
   paste_job.ok = ok and true or false
   paste_job.ms = get_tick_count() - t0
   return paste_job.ok
+end
+
+local function paste_half_a()
+  local jl, jt = rawop.get_jpeg_left(), rawop.get_jpeg_top()
+  local jw, jh = rawop.get_jpeg_width(), rawop.get_jpeg_height()
+  local src = fit_source(jw, jh)
+  if src then return scale_two(jl, jt, jw, jh, src) end
+  -- slot 1 (half frame: the left half), on 8-pixel groups; the extra columns land on
+  -- the gap or the paper, which B paints after the paste
+  local x, y, w, h = frame.two_paste_rect(frame_style(), jl, jt, jw, jh)
+  if not x then return false end
+  local t0 = get_tick_count()
+  local ok = raw_merge_start(0)
+  if ok then
+    ok = raw_merge_add_file(string.format("*PASTE*|%s|%d|%d|%d|%d", paste_job.path, x, y, w, h))
+    raw_merge_end()
+  end
+  paste_job.ok = ok and true or false
+  paste_job.ms = get_tick_count() - t0
+  return paste_job.ok
+end
+
+-- Double exposure: same idea as the paste above, whole frame, lighten or average.
+local BLEND_OK = false
+do
+  local ok, r = pcall(function()
+    if not raw_merge_start(0) then return "start failed" end
+    local yes = raw_merge_add_file("*BLEND*?")
+    raw_merge_end()
+    return yes
+  end)
+  BLEND_OK = ok and r == true
+  PASTE_TEST = PASTE_TEST .. string.format(" blend=%s", tostring(BLEND_OK))
+end
+local dbl_job = nil        -- while shooting: { first = shot 1?, blend = in-hook blend?, path = RAW of shot 1 }
+
+-- inside the raw hook, shot 2: blend shot 1's RAW into this shot
+local function blend_shot_one()
+  local t0 = get_tick_count()
+  local ok = raw_merge_start(0)
+  if ok then
+    ok = raw_merge_add_file(string.format("*BLEND*|%s|%d", dbl_job.path, DOUBLE_MODE))
+    raw_merge_end()
+  end
+  dbl_job.ok = ok and true or false
+  dbl_job.ms = get_tick_count() - t0
+  return dbl_job.ok
 end
 
 -- CineStill film strip: pre-rendered overlay (tools/cinestill_strip.py --camera,
@@ -900,23 +1175,69 @@ local function cinestill_overlay(n)
   return ok and r == true
 end
 
+-- RECEIPT / VIEWFINDER: the smooth full-resolution art (tools/wedding_frames.py,
+-- DATA/FRM/*.OVL) painted by the CanonMod module, plus the receipt's date digits.
+-- False (stock module, missing files) -> CMFRAME paints the pixel STK fallback.
+-- tag "*OVERLAY*" (colours in the file) or "*TINT*" (the file holds mixes of the
+-- three colours in `extra`, "|r|g|b" x3); every file in `list` in one module session
+local function overlay_files(list, tag, extra, ox, oy)   -- ox/oy: paint at this spot (a sticker)
+  if not (raw_merge_start and rawop.get_cfa_offsets) then return false end
+  local t0 = get_tick_count()
+  local ok, r = pcall(function()
+    local jl, jt = ox or rawop.get_jpeg_left(), oy or rawop.get_jpeg_top()
+    jl, jt = jl - jl % 2, jt - jt % 2
+    local c = rawop.get_cfa_offsets()
+    local tail = string.format("|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d", jl, jt, c.r.x, c.r.y, c.g1.x, c.g1.y,
+      c.b.x, c.b.y, c.g2.x, c.g2.y, rawop.get_black_level(), rawop.get_white_level())
+    if not raw_merge_start(0) then return false end
+    local all = true
+    for _, f in ipairs(list) do
+      if not raw_merge_add_file(tag .. "|" .. f .. tail .. (extra or "")) then all = false; break end
+    end
+    raw_merge_end()
+    return all
+  end)
+  half_log(string.format("art overlay %s %d files ok=%s %dms", tag, #list, tostring(ok and r), get_tick_count() - t0))
+  return ok and r == true
+end
+local function art_overlay(list) return overlay_files(list, "*OVERLAY*") end
+
+-- a frame colour as "|r|g|b" in raw fractions x1000 (the tint call's unit)
+local function tint_rgb(c)
+  if c == "W" then return "|1000|1000|1000" end
+  if c == "K" or c == nil then return "|0|0|0" end
+  return string.format("|%d|%d|%d", c.r, c.g, c.b)
+end
+
+-- "YY MM DD" (the shot's date) -> the patches for the DATE line (dd.mm.yy) and the
+-- barcode caption (ddmmyy-R&M-01): six each
+local function receipt_date_files(date)
+  local yy, mm, dd = string.match(date or "", "^(%d%d) (%d%d) (%d%d)$")
+  if not yy then return {} end
+  local nums, out = dd .. mm .. yy, {}
+  for _, prefix in ipairs({ frame.RECEIPT_DATE, frame.RECEIPT_CAPTION }) do
+    for p = 0, 5 do out[#out + 1] = string.format("%s%d%s.OVL", prefix, p, string.sub(nums, p + 1, p + 1)) end
+  end
+  return out
+end
+
 local function raw_stamp()
+  pcall(collectgarbage, "collect")               -- free Lua garbage before the module needs memory (no yield: safe in pcall)
+  if dbl_job then
+    if dbl_job.first or not dbl_job.blend then return end   -- shot 1 stays clean (frame + date go on the blend);
+    blend_shot_one()                                         -- stock module: merged + developed later, no frame
+  end
   local style = frame_style()
   local pe = (not locked()) and paper_entry() or nil
   local date = nil
-  if (st.date == 1 or locked()) and recipes[st.recipe].date and clock_ok() then
+  if (st.date == 1 or locked()) and recipes[st.recipe].date and clock_ok() and not dbl_job then   -- no date on a double
     local Y, M, D = get_time("Y") % 100, get_time("M"), get_time("D")
-    if style == "instax" or style == "cinema" or style == "bars" then   -- printed as text
-      date = string.format("%02d.%02d.%02d", D, M, Y)
-    else
-      date = string.format("%02d %02d %02d", Y, M, D)
-    end
+    date = string.format("%02d %02d %02d", Y, M, D)   -- film date-back order, e.g. "24 11 04"
   end
-  local n = st.shot + 1
-  if ROLL_LEN == 0 then n = get_exp_count() % 100 + 1 end
+  local n = get_exp_count() % 100 + 1               -- edge-print frame number: the camera's own count
   local letter = nil
   local other = nil
-  if style == "half" then
+  if style == "half" or frame.ART2[style] then
     n, letter = half_pos()
     if letter == "B" and paste_job then
       if paste_half_a() then other = "gap" end   -- failed: B stays a normal half (phone app joins)
@@ -924,15 +1245,49 @@ local function raw_stamp()
       other = half_other
     end
   end
-  local overlay_done = (style == "cinestill") and cinestill_overlay(n) or nil
+  local overlay_done = nil
+  if style == "cinestill" then
+    overlay_done = cinestill_overlay(n)
+  elseif frame.TINTED[style] and TINT_OK then         -- stamp, rounded: smooth, in C
+    local paper = (pe and pe.c) or frame.DEFAULT_PAPER[style] or "W"
+    local dark = (paper == "K") or (pe and pe.dark)
+    overlay_done = overlay_files({ frame.TINTED[style] }, "*TINT*",
+      tint_rgb(paper) .. tint_rgb(dark and "W" or "K") .. tint_rgb("W"))
+  elseif style == "viewfinder" then
+    overlay_done = art_overlay({ frame.VIEWFINDER_OVL })
+  elseif frame.ART2[style] and letter == "B" then   -- after the paste: the art covers its extra columns
+    local art = frame.ART2[style]
+    local list = { art.ovl }
+    if art.date then for _, f in ipairs(receipt_date_files(date)) do list[#list + 1] = f end end
+    overlay_done = art_overlay(list)
+  end
+  -- smooth sticker (stickers.py, DATA/STK/NAME.OVL): CMFRAME works out where it goes,
+  -- the module paints it after the frame
+  local sname = (not locked()) and sticker_name() or nil
+  local sticker_ovl = nil
+  if sname and TINT_OK then
+    local f = io.open(STK_DIR .. sname .. ".OVL", "r")
+    if f then f:close(); sticker_ovl = STK_DIR .. sname .. ".OVL" end
+  end
+  frame.sticker_at = nil
   frame.stamp({
     style = style, border_pct = BORDER_PCT, frame_no = n, overlay_done = overlay_done,
+    sticker_smooth = sticker_ovl ~= nil,
     -- no film name on the picture (looked tacky): edge print keeps only the frame number
     label = "", date = date, caption = nil,
     paper = pe and pe.c or nil, dark = pe and pe.dark or nil,
     sticker = (not locked()) and sticker_data() or nil, sticker_lookup = colour_lookup, half_letter = letter,
     half_other = other,
   })
+  local at = frame.sticker_at
+  if sticker_ovl and at then                       -- after the frame: the sticker sits on top
+    if not overlay_files({ sticker_ovl }, "*OVERLAY*", nil, at.x, at.y) then
+      -- the module could not paint it (e.g. low memory): the block version, same place
+      frame.draw_sticker(at.stk, at.x, at.y, at.cell, colour_lookup)
+      half_log("sticker: smooth failed, drew blocks")
+    end
+    frame.sticker_at = nil
+  end
 end
 
 -- ------------------------------------------------------------ shooting
@@ -958,13 +1313,34 @@ local function draw_hud()
   if is_half() then
     local n, letter = half_pos()
     t = "next " .. n .. letter
-    -- half-frame viewfinder: black out the half that is NOT being exposed
-    if letter == "A" then fill(SW / 2, 22, SW, SH - 24, BLACK); draw_string(SW / 2 + 12, SH / 2 - 8, "B next", GREY_DK, BLACK, 1)
-    else fill(0, 22, SW / 2, SH - 24, BLACK); draw_string(12, SH / 2 - 8, "A done", GREY_DK, BLACK, 1) end
-    draw_line(SW / 2, 22, SW / 2, SH - 24, YELLOW)
+    -- every two-photo frame (half frame, receipt, strip): black out everything but the
+    -- slot this shot fills, outline it, and say which slot it is
+    local jw = rawop.get_jpeg_width and rawop.get_jpeg_width() or 3264
+    local jh = rawop.get_jpeg_height and rawop.get_jpeg_height() or 2448
+    local s1, s2 = frame.two_slots(frame_style(), jw, jh)
+    local s = (letter == "A") and s1 or s2
+    local fit = fit_source(jw, jh)                 -- shrunk in: frame the middle, like a normal photo
+    if fit then s = fit end
+    if s then
+      local x1, y1 = idiv(s[1] * SW, jw), idiv(s[2] * SH, jh)
+      local x2, y2 = idiv((s[1] + s[3]) * SW, jw), idiv((s[2] + s[4]) * SH, jh)
+      local top, bot = y1, y2                      -- keep clear of the top and bottom HUD strips
+      if top < 26 then top = 26 end
+      if bot > SH - 22 then bot = SH - 22 end
+      fill(0, 26, SW, top, BLACK); fill(0, bot, SW, SH - 22, BLACK)
+      fill(0, top, x1, bot, BLACK); fill(x2, top, SW, bot, BLACK)
+      draw_rect(x1, top, x2 - 1, bot - 1, YELLOW)
+      local label = (letter == "A") and "slot 1 of 2" or "slot 2 of 2"
+      if not fit and x2 - x1 < SW * 3 / 4 then     -- side by side: the label in the dark half
+        draw_string((letter == "A") and (x2 + 12) or 12, SH / 2 - 8, label, GREY_DK, BLACK, 1)
+      else                                         -- stacked: above or below the slot
+        draw_string(6, (letter == "A") and (bot + 6) or (top - 22), label, GREY_DK, BLACK, 1)
+      end
+    end
   end
-  if ROLL_LEN > 0 then
-    t = t .. ((t ~= "") and "  " or "") .. (roll_len() - st.shot) .. " left"
+  if is_double() then
+    t = dbl.a and "DOUBLE 2 of 2" or "DOUBLE 1 of 2"
+    if dbl.a then fill(2, SH - 44, 150, SH - 26, BLACK); draw_string(6, SH - 42, "shoot again", YELLOW, BLACK, 1) end
   end
   if t ~= "" then
     local tw = string.len(t) * 8
@@ -984,12 +1360,6 @@ local function on_shot(file_no, log_as)
   if letter == "A" then st.hwait = 1; st.hpair = st.hpair + 1
   elseif letter == "B" then st.hwait = 0 end
   log_shot(file_no, log_as or letter)
-  local len = roll_len()
-  if len > 0 and st.shot >= len then
-    play_sound(0)                               -- just a beep: never block the next shot
-    st.roll = st.roll + 1; st.shot = 0
-    if st.hwait == 0 then st.hpair = 0 end     -- half pairs restart at 1A (a waiting A still gets its B)
-  end
   save_state()
 end
 
@@ -1039,6 +1409,41 @@ local function raw_restore(saved, old_raw)
 end
 
 
+local function raw_exists(path)       -- is this RAW file still on the card?
+  local dir, name = string.match(path or "", "^(.*)/([^/]+)$")
+  if not dir then return false end
+  local ok, names = pcall(os.listdir, dir)
+  if ok and names then
+    for _, nm in ipairs(names) do if string.upper(nm) == string.upper(name) then return true end end
+  end
+  return false
+end
+
+local function jpg_listed(dir, name)
+  local ok, names = pcall(os.listdir, dir)
+  if ok and names then
+    for _, nm in ipairs(names) do if string.upper(nm) == name then return dir .. "/" .. nm end end
+  end
+  return nil
+end
+
+-- the JPEG of exposure n: exactly IMG_nnnn.JPG, and only if the listing shows it
+local function find_jpg(num)
+  local want = string.format("IMG_%04d.JPG", num)
+  for _, dir in ipairs({ get_image_dir(), "A/DCIM/100CANON" }) do
+    local f = jpg_listed(dir, want)
+    if f then return f end
+  end
+  return nil
+end
+
+-- A/DCIM/125CANON/CRW_0126.CRW -> A/DCIM/125CANON/IMG_0126.JPG (nil if the name isn't that shape)
+local function jpg_from_raw(raw)
+  local dir, num = string.match(raw or "", "^(.*)/CRW_(%d%d%d%d)%.[Cc][Rr][Ww]$")
+  if not dir then return nil end
+  return dir .. "/IMG_" .. num .. ".JPG"
+end
+
 local function find_raw(num, prefix)
   local want = string.format("%04d", num)
   local dirs = { get_image_dir(), "A/DCIM/100CANON" }
@@ -1056,6 +1461,25 @@ local function find_raw(num, prefix)
     end
   end
   return nil
+end
+
+-- The blended photo is safely on the card: remove shot 1's own JPEG - exactly the file
+-- recorded when shot 1 was taken, never a pattern - and only if the blended photo
+-- (IMG_final_no) shows up in the listing and the recorded file is still there.
+local function remove_shot_one_jpg(final_no)
+  local j = dbl.j
+  local function skip(why) half_log("double: kept shot 1 JPEG (" .. why .. ") " .. tostring(j)); return false end
+  if not j then return skip("path unknown") end
+  local dir, name = string.match(j, "^(.*)/(IMG_%d+%.JPG)$")
+  if not dir then return skip("not an IMG_nnnn.JPG path") end
+  local final = string.format("IMG_%04d.JPG", final_no)
+  if string.upper(name) == final then return skip("same file as the blended photo") end
+  wait_until(function() return jpg_listed(dir, final) ~= nil end, 4000)   -- Canon may still be writing it
+  if not jpg_listed(dir, final) then return skip("blended photo " .. final .. " not on the card") end
+  if jpg_listed(dir, string.upper(name)) ~= j then return skip("recorded file not found") end
+  if not pcall(os.remove, j) then return skip("delete failed") end
+  half_log("double: removed " .. name)
+  return true
 end
 
 local function working(line1, line2)
@@ -1079,14 +1503,24 @@ local function shoot_plain(timeout)
   return get_exp_count() ~= before
 end
 
-local function develop_half_print(apath, bpath)
+local HALF_TXT = { title = "HALF FRAME", action = 0, joining = "joining A + B ...", ready = "HALF PRINT",
+                   failhint = "phone app can still join A+B", log = "P" }
+local RECEIPT_TXT = { title = "RECEIPT", action = 0, joining = "printing the receipt ...", ready = "RECEIPT",
+                      failhint = "shots A and B are on the card", log = "P" }
+local STRIP_TXT = { title = "PHOTO STRIP", action = 0, joining = "printing the strip ...", ready = "PHOTO STRIP",
+                    failhint = "shots A and B are on the card", log = "P" }
+local TWO_TXT = { receipt = RECEIPT_TXT, strip = STRIP_TXT }
+local DOUBLE_TXT = { title = "DOUBLE EXPOSURE", action = 1, joining = "blending 2 shots ...", ready = "DOUBLE EXPOSURE",
+                     failhint = "both shots are on the card", log = "D" }   -- action 1 = AVERAGE in the stock module
+local function develop_half_print(apath, bpath, tx)
+  tx = tx or HALF_TXT
   local t0 = get_tick_count()
   local ok_d, dng = pcall(get_config_value, CONF_DNG)
   if not ok_d then dng = 0 end
   if dng ~= 0 then pcall(set_config_value, CONF_DNG, 0) end   -- merged file as fast CRW too
-  working("HALF FRAME", "joining A + B ...")
+  working(tx.title, tx.joining)
   local merged = nil
-  local ok = raw_merge_start(0)                        -- 0 = SUM
+  local ok = raw_merge_start(tx.action)               -- 0 = SUM, 1 = AVERAGE
   if ok then
     ok = raw_merge_add_file(apath) and raw_merge_add_file(bpath)
     raw_merge_end()
@@ -1095,11 +1529,11 @@ local function develop_half_print(apath, bpath)
   end
   if not merged then
     if dng ~= 0 then pcall(set_config_value, CONF_DNG, dng) end
-    popup("JOIN FAILED", "phone app can still join A+B", RED, 2500)
+    popup("JOIN FAILED", tx.failhint, RED, 2500)
     return false
   end
   local t1 = get_tick_count()
-  working("HALF FRAME", "developing the print ...")
+  working(tx.title, "developing the print ...")
   local flash = props.FLASH_MODE and get_prop(props.FLASH_MODE)
   setp(props.FLASH_MODE, 2)                            -- the develop shot needs no light
   set_raw_develop(merged)
@@ -1110,52 +1544,53 @@ local function develop_half_print(apath, bpath)
   local t2 = get_tick_count()
   half_log(string.format("print %d join %dms develop %dms total %dms", get_exp_count(), t1 - t0, t2 - t1, t2 - t0))
   if done then
-    log_shot(get_exp_count(), "P")                     -- the finished print
+    log_shot(get_exp_count(), tx.log)                  -- the finished print
     play_sound(0)
-    popup("HALF PRINT", "ready on the card", YELLOW, 600)
+    popup(tx.ready, "ready on the card", YELLOW, 600)
   else
-    popup("DEVELOP FAILED", "phone app can still join A+B", RED, 2500)
+    popup("DEVELOP FAILED", tx.failhint, RED, 2500)
   end
   return done
 end
 
--- The script presses the shutter itself (keys are ours in ALT mode).
--- half-press -> focus; full press -> shoot; the raw hook paints the frame.
-local function take_photo()
-  local raw_ok = RAW_STAMP and get_raw_support()
-  local before = get_exp_count()
-  local in_cam_half = raw_ok and is_half() and st.halfprint == 1
-  local letter = nil
-  if is_half() then local _; _, letter = half_pos() end
-  local old_raw = get_raw()
-  local pasting = in_cam_half and PASTE_OK and letter == "B" and half_a ~= nil
-  local need_raw = in_cam_half and not pasting           -- pasting: B needs no RAW of its own
-  local saved = need_raw and raw_for_half(true, old_raw) or nil
-  paste_job = pasting and { path = half_a } or nil
-  if in_cam_half then
-    half_log(string.format("decide %s paste_ok=%s half_a=%s -> %s", letter or "?", tostring(PASTE_OK),
-      tostring(half_a), pasting and "PASTE" or (need_raw and "RAW" or "plain")))
-  end
-  half_other = (in_cam_half and PASTE_OK and letter == "A") and "keep" or nil   -- B pastes over it anyway
-  -- flash: set the film's mode again (Canon may still have been loading its own
-  -- settings when we came back from playback), then wait until the flash has
-  -- charged - the mod presses the shutter itself, so Canon would not wait for it.
-  local committed = is_pressed("shoot_full")         -- a full press is a shot, even if let go while the flash charges
-  local fm = recipes[st.recipe].flash_i
-  setp(props.FLASH_MODE, fm)
-  press("shoot_half")
-  if not wait_until(get_shooting, 3000) then          -- focus/exposure failed
-    release("shoot_half"); raw_restore(saved, old_raw); return false
-  end
-  -- the A590 only reports "flash ready" while half-pressed (tested over USB 2026-11-29)
-  local fwait, fready = 0, true
-  if fm ~= 2 then
+-- A full press is a shot from the moment it is seen, even if the guest lets go while
+-- the camera focuses or the flash charges: every wait in take_photo polls this.
+local full_seen = false
+local function saw_full()
+  if is_pressed("shoot_full") then full_seen = true end
+  return full_seen
+end
+local function sleep_watching(ms)                    -- sleep() that still notices a full press
+  local t0 = get_tick_count()
+  while get_tick_count() - t0 < ms do saw_full(); sleep(10) end
+end
+
+-- why a press gave no photo: A/CHDK/LOGS/CMHALF.LOG
+local function log_missed(why, t0)
+  half_log(string.format("missed film=%s: %s after %dms full=%s", recipes[st.recipe].id, why,
+    get_tick_count() - t0, tostring(full_seen)))
+end
+
+-- Auto flash in good light: Canon won't fire, and then never says "flash ready" either
+-- (97 of 279 presses on the 2026-12 card waited out the whole 8 s). It meters at half-press
+-- and picks 1/60 s when it wants the flash (all 42 auto-flash photos checked), faster when
+-- it doesn't. So a shutter speed above 1/85 s = no flash to wait for. APEX: 96 per stop.
+local TV_NO_FLASH = 615
+local function metered_tv() return props.TV and get_prop(props.TV) or 0 end
+
+-- Waits for the flash if this shot needs it. Half-press must be held: the A590 only
+-- reports "flash ready" then (tested over USB 2026-11-29).
+local function wait_flash(fm)
+  local fwait, fready, tv = 0, true, metered_tv()
+  local bright = fm == 0 and tv >= TV_NO_FLASH
+  if fm ~= 2 and not bright then
     local okr, r = pcall(get_flash_ready)
     fready = okr and (r == true or r == 1)
     if okr and not fready then
       text_c(SH - 22, " FLASH CHARGING... ", BLACK, YELLOW, 1)
       local t0 = get_tick_count()
       while get_tick_count() - t0 < 8000 do
+        saw_full()
         local _, rr = pcall(get_flash_ready)
         if rr == true or rr == 1 then fready = true; break end
         sleep(50)
@@ -1167,17 +1602,69 @@ local function take_photo()
     local left = 4000 - (get_tick_count() - shoot_since)
     if left > 0 then
       text_c(SH - 22, " FLASH CHARGING... ", BLACK, YELLOW, 1)
-      sleep(left); fwait = fwait + left
+      sleep_watching(left); fwait = fwait + left
     end
   end
-  half_log(string.format("flash film=%s mode=%s ready=%s wait=%dms", recipes[st.recipe].id,
-    tostring(props.FLASH_MODE and get_prop(props.FLASH_MODE)), tostring(fready), fwait))
+  half_log(string.format("flash film=%s mode=%s ready=%s wait=%dms tv=%d", recipes[st.recipe].id,
+    tostring(props.FLASH_MODE and get_prop(props.FLASH_MODE)), bright and "not-needed" or tostring(fready), fwait, tv))
+end
+
+-- The script presses the shutter itself (keys are ours in ALT mode).
+-- half-press -> focus; full press -> shoot; the raw hook paints the frame.
+local function take_photo()
+  local t_start = get_tick_count()
+  full_seen = false
+  saw_full()
+  local raw_ok = RAW_STAMP and get_raw_support()
+  local before = get_exp_count()
+  local in_cam_half = raw_ok and is_half() and st.halfprint == 1
+  local letter = nil
+  if is_half() then local _; _, letter = half_pos() end
+  local old_raw = get_raw()
+  local pasting = in_cam_half and PASTE_OK and letter == "B" and half_a ~= nil
+  -- double exposure: shot 1 is saved as RAW; shot 2 is blended in the hook (module) or
+  -- joined afterwards (stock module: shot 2 saved as RAW too)
+  local dbl_on = raw_ok and is_double()
+  if dbl.a and not (dbl_on and raw_exists(dbl.a)) then   -- option off / film changed / RAW gone: forget it
+    dbl_forget()
+  end
+  local d_second = dbl_on and dbl.a ~= nil
+  local d_blend = d_second and BLEND_OK
+  local need_raw = (in_cam_half and not pasting) or (dbl_on and not d_blend)   -- pasting/blending: no RAW of its own
+  local saved = need_raw and raw_for_half(true, old_raw) or nil
+  paste_job = pasting and { path = half_a } or nil
+  dbl_job = dbl_on and { first = not d_second, blend = d_blend, path = dbl.a } or nil
+  if dbl_on then
+    half_log(string.format("decide double %s blend_ok=%s a=%s", d_second and "2" or "1", tostring(BLEND_OK), tostring(dbl.a)))
+  end
+  if in_cam_half then
+    half_log(string.format("decide %s paste_ok=%s half_a=%s -> %s", letter or "?", tostring(PASTE_OK),
+      tostring(half_a), pasting and "PASTE" or (need_raw and "RAW" or "plain")))
+  end
+  half_other = (in_cam_half and PASTE_OK and letter == "A") and "keep" or nil   -- B pastes over it anyway
+  -- flash: set the film's mode again (Canon may still have been loading its own
+  -- settings when we came back from playback), then wait until the flash has
+  -- charged - the mod presses the shutter itself, so Canon would not wait for it.
+  local fm = recipes[st.recipe].flash_i
+  setp(props.FLASH_MODE, fm)
+  press("shoot_half")
+  -- focus/exposure not confirmed in 3 s: a full press still takes the picture (like a
+  -- disposable camera), a half-press alone does not
+  if not wait_until(function() saw_full(); return get_shooting() end, 3000) then
+    if not full_seen then
+      log_missed("no focus or exposure", t_start)
+      release("shoot_half"); raw_restore(saved, old_raw); return false
+    end
+    half_log("no focus or exposure after 3 s: shooting anyway")
+  end
+  wait_flash(fm)
   -- user may still be holding half-press to frame the shot
-  while not committed and is_pressed("shoot_half") and not is_pressed("shoot_full") do sleep(10) end
-  if not committed and not is_pressed("shoot_full") then   -- let go without shooting
+  while not saw_full() and is_pressed("shoot_half") do sleep(10) end
+  if not saw_full() then                               -- let go without a full press
+    log_missed("let go at half-press", t_start)
     release("shoot_half"); raw_restore(saved, old_raw); return false
   end
-  if raw_ok then hook_raw.set((paste_job or frame_style() == "wedding") and 30000 or 10000) end
+  if raw_ok then hook_raw.set((paste_job or (dbl_job and dbl_job.blend) or frame.ART2[frame_style()] or frame_style() == "viewfinder") and 30000 or 10000) end
   local t_press = get_tick_count()
   local paint_ms = 0
   press("shoot_full_only")
@@ -1196,9 +1683,54 @@ local function take_photo()
   if raw_ok then hook_raw.set(0) end
   raw_restore(saved, old_raw)
   local job = paste_job
-  paste_job, half_other = nil, nil
-  if get_exp_count() == before then return false end
+  local djob = dbl_job
+  paste_job, half_other, dbl_job = nil, nil, nil
+  if get_exp_count() == before then log_missed("camera did not fire", t_start); return false end
   local n = get_exp_count()
+  if djob then
+    if djob.first then
+      save_clock()
+      dbl.a = find_raw(n)
+      -- shot 1's own JPEG, recorded by its exact path. Canon is often still writing it
+      -- here (camera test: "path unknown" every time), so take the name from shot 1's
+      -- RAW: same folder, same number. remove_shot_one_jpg() checks it's listed first.
+      dbl.j = dbl.a and (find_jpg(n) or jpg_from_raw(dbl.a)) or nil
+      if not dbl.j then log_shot(n, "D1") end       -- (else its row is written only if the JPEG stays)
+      save_double()
+      half_log(string.format("shot %d double 1 of 2 %dms raw=%s", n, get_tick_count() - t_press, tostring(dbl.a)))
+      if dbl.a then popup("DOUBLE: 1 OF 2", "shoot again", YELLOW, 900)
+      else popup("DOUBLE FAILED", "no RAW saved - shot is normal", RED, 2000) end
+      return true
+    end
+    local apath = djob.path
+    if djob.blend then
+      on_shot(n, djob.ok and "D" or nil)
+      half_log(string.format("shot %d double 2 of 2 %dms paint %dms (%s) blend %dms %s", n, get_tick_count() - t_press,
+        paint_ms, frame.timing or "", djob.ms or 0, djob.ok and "ok" or "FAILED"))
+      if djob.ok then
+        pcall(os.remove, apath)
+        remove_shot_one_jpg(n)
+        dbl.a, dbl.j = nil, nil; save_double()
+        play_sound(0)
+        popup("DOUBLE: 2 OF 2", "blended into one photo", YELLOW, 700)
+      else
+        dbl_forget()                                -- keeps shot 1's JPEG (and logs it)
+        popup("BLEND FAILED", "shot 2 saved on its own", RED, 2500)
+      end
+    else
+      on_shot(n)
+      local raw = find_raw(n)
+      local done = raw and develop_half_print(apath, raw, DOUBLE_TXT)
+      if done then
+        remove_shot_one_jpg(get_exp_count())
+        dbl.a, dbl.j = nil, nil; save_double()
+      else
+        dbl_forget()
+        if not raw then popup("BLEND FAILED", "both shots are on the card", RED, 2500) end
+      end
+    end
+    return true
+  end
   if job then
     on_shot(n, job.ok and "P" or nil)                   -- pasted: this JPEG IS the print
     half_log(string.format("shot %d B %dms paint %dms (%s) paste %dms %s", n, get_tick_count() - t_press,
@@ -1207,7 +1739,7 @@ local function take_photo()
       pcall(os.remove, job.path); remember_half_a(nil)
       play_sound(0)
     else
-      popup("JOIN FAILED", "phone app can still join A+B", RED, 2500)
+      popup("JOIN FAILED", TWO_TXT[frame_style()] and TWO_TXT[frame_style()].failhint or "phone app can still join A+B", RED, 2500)
     end
     return true
   end
@@ -1219,7 +1751,7 @@ local function take_photo()
       if half_a and half_a ~= raw then pcall(os.remove, half_a) end   -- an older A that never got its B
       remember_half_a(raw)
     elseif letter == "B" and half_a and raw then
-      develop_half_print(half_a, raw)
+      develop_half_print(half_a, raw, TWO_TXT[frame_style()])
       remember_half_a(nil)
     end
   end
@@ -1295,6 +1827,13 @@ while true do
   if not booted then
     booted = true
     half_log(string.format("boot screen param a=%s alt=%s", tostring(a), tostring(get_alt_mode())))
+    local tabs = {}
+    for gi = 1, #GROUPS do tabs[gi] = GROUP_TAB[GROUPS[gi]] end
+    half_log("shelf tabs " .. table.concat(tabs, ","))
+    if SHOW_BOOT and not (file_exists("A/CHDK/DATA/BOOT.BIN") or file_exists("A/CHDK/DATA/BOOTR.BIN")) then
+      SHOW_BOOT = false
+      half_log("boot screen skipped: no boot picture on the card")
+    end
     if SHOW_BOOT then boot_screen(); clear_all(); half_log("boot screen drawn") end
   end
   if screen == "film" then

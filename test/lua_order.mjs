@@ -22,6 +22,31 @@ for (const file of files) {
     const m = /^\s*local\s+function\s+([A-Za-z_]\w*)/.exec(l) || /^\s*local\s+([A-Za-z_]\w*)\s*=\s*function\b/.exec(l);
     if (m && !defs.has(m[1])) defs.set(m[1], i);
   });
+  // top-level variables too (`local NAMES_FILE = ...` at column 0): read above that
+  // line they are a nil global, e.g. io.open(nil) -> the script stops at start-up
+  const vars = new Map();
+  lines.forEach((l, i) => {
+    const m = /^local\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)\s*(=|$)/.exec(l);
+    if (m) for (const n of m[1].split(/\s*,\s*/)) if (!vars.has(n) && !defs.has(n)) vars.set(n, i);
+  });
+  let inBlock = false;                               // inside a --[[ ... ]] comment (the @param header)
+  const inner = new Map();                           // name -> first line of an indented `local name`
+  lines.forEach((raw, i) => {
+    const wasBlock = inBlock;
+    if (!inBlock && /--\[\[/.test(raw)) inBlock = !/\]\]/.test(raw.slice(raw.indexOf('--[[')));
+    else if (inBlock && /\]\]/.test(raw)) inBlock = false;
+    if (wasBlock || /--\[\[/.test(raw)) return;
+    const l = strip(raw);
+    const lm = /^\s+local\s+([A-Za-z_]\w*(?:\s*,\s*[A-Za-z_]\w*)*)/.exec(l);
+    if (lm) for (const n of lm[1].split(/\s*,\s*/)) if (!inner.has(n)) inner.set(n, i);
+    for (const [name, at] of vars) {
+      if (inner.has(name) && inner.get(name) <= i) continue;   // a same-named inner local shadows it
+      if (i < at && new RegExp(`(^|[^\\w.:])${name}\\b(?!\\s*=[^=])`).test(l)) {
+        console.log(`✖ ${file.split('/').slice(-2).join('/')}:${i + 1} reads ${name} before it is declared (line ${at + 1})`);
+        problems += 1;
+      }
+    }
+  });
   lines.forEach((raw, i) => {
     const l = strip(raw);
     for (const [name, at] of defs) {

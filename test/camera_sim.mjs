@@ -99,6 +99,21 @@ if (PRESS) {
     ['sun', 'tap', 'half', 'dark', 'tap', 'noflash', 'tap', 'nofocus', 'tap', 'half', 'menu']);
 }
 
+// CM_FLASH=1: FLASH STRENGTH in MORE (6 rows down). One shot on AUTO, LOW, MEDIUM, HIGH, one on
+// the locked CineStill look (stays AUTO), then quit. CM_FLASH=saved: HIGH was saved by an
+// earlier session: it is used again, and LEFT x3 brings it back to AUTO.
+const FLASH = process.env.CM_FLASH === '1' || process.env.CM_FLASH === 'saved';
+const FSAVED = process.env.CM_FLASH === 'saved';
+if (FLASH) {
+  const steps = JSON.parse(readFileSync(here('../app/recipes.json'), 'utf8')).recipes.map((r) => r.id);
+  const toCine = Array(steps.indexOf('cinestill') - steps.indexOf('party')).fill('right');
+  const row = ['menu', ...Array(6).fill('down')];
+  const level = (...k) => [...row, ...k, 'menu', 'set'];
+  if (FSAVED) filmVisits.splice(0, filmVisits.length, [], level('left', 'left', 'left'), ['menu', 'up', 'set']);
+  else filmVisits.splice(0, filmVisits.length, [], level('right'), level('right'), level('set'), [...toCine, 'set'], ['menu', 'up', 'set']);
+  shootVisits.splice(0, shootVisits.length, ...Array(FSAVED ? 2 : 5).fill(0).map(() => ['shoot', 'menu']));
+}
+
 // CM_STAMP=1: the STAMP frame. DOWN x3 from the film's own frame (film strip skipped:
 // INSTAX, CINEMA, STAMP), SET; shoot twice; quit. With CM_PASTE=1 (the CanonMod module) the
 // stamp is one smooth *TINT* overlay per shot; without it, the Lua rectangle stamp.
@@ -143,6 +158,7 @@ const SAVED = process.env.CM_SAVED === '1';
 const STKFAIL = process.env.CM_STKFAIL === '1';
 // the walk below picks the FIRST sticker in the list (DATA/STK/INDEX.TXT, A-Z)
 const STICKER1 = readFileSync(here('../sdcard/CHDK/DATA/STK/INDEX.TXT'), 'utf8').split(/\r?\n/)[0].trim();
+if (FSAVED) files['A/CHDK/DATA/CANONMOD.TXT'] = '1\n1\n0\n1\n0\n0\n0\n1\n0\n0\n1\n0\n3\n';
 if (SAVED) files['A/CHDK/DATA/CANONMOD.TXT'] = '3\n5\n4\n1\n0\n2\n1\n0\n0\n0\n1\n0\n';
 let clock = { Y: 1980, M: 1, D: 1, h: 0, m: 0, s: 0 };                   // flat clock battery
 let setClockArgs = null, hidDuringClock = false;
@@ -316,7 +332,9 @@ let isoMode = null;
 fn('set_iso_mode', () => { isoMode = num(1); log.push('iso mode ' + isoMode); return 0; });
 fn('set_raw_develop', () => { developPath = str(1); log.push('develop armed: ' + developPath.split('/').pop()); return 0; });
 // 262 = the metered shutter speed (APEX, 96 per stop): 1/500 s in the sun, 1/60 s when it wants flash
-fn('get_prop', () => ret(num(1) === 262 ? (light === 'sun' ? 861 : 567) : 1));
+const flashShots = [];                 // CM_FLASH: [flash mode, adjust mode, manual output] at each shot
+const CAM_ADJ = 0, CAM_OUT = 1;        // the camera's own settings before the mod
+fn('get_prop', () => ret(num(1) === 121 ? (propsSet[121] ?? CAM_ADJ) : num(1) === 141 ? (propsSet[141] ?? CAM_OUT) : num(1) === 262 ? (light === 'sun' ? 861 : 567) : 1));
 // like the A590 (tested over USB): only reports ready while half-pressed
 fn('get_flash_ready', () => ret(!virt.has('shoot_half') || (PRESS && light !== 'dark' && propsSet[143] === 0) ? 0 : flashCharge > 0 ? (flashCharge--, 0) : 1));
 fn('print', () => { const t = str(1); log.push(t.startsWith('half label') || t.startsWith('date stamp') ? t : 'print: ' + t); return 0; });
@@ -384,6 +402,7 @@ fn('is_pressed', () => {
 });
 fn('press', () => {
   const k = str(1); virt.add(k);
+  if (k === 'shoot_full_only') flashShots.push([propsSet[143], propsSet[121] ?? CAM_ADJ, propsSet[141] ?? CAM_OUT].join());
   if (k === 'shoot_full_only' && hookArmed) hookReady = true;
   return 0;
 });
@@ -509,7 +528,7 @@ package.preload["cmframe"]  = function()
   return M
 end
 package.preload["cmcolor"]  = function() return (function() ${read('../sdcard/CHDK/LUALIB/CMCOLOR.LUA')} end)() end
-package.preload["propcase"] = function() return { FLASH_MODE = 143, TV = 262, WB_MODE = 268, MY_COLORS = 184,
+package.preload["propcase"] = function() return { FLASH_MODE = 143, TV = 262, FLASH_ADJUST_MODE = 121, FLASH_MANUAL_OUTPUT = 141, WB_MODE = 268, MY_COLORS = 184,
   CUSTOM_CONTRAST = 59, CUSTOM_SATURATION = 55, CUSTOM_SHARPNESS = 225, CUSTOM_RED = 177,
   CUSTOM_GREEN = 176, CUSTOM_BLUE = 175, CUSTOM_SKIN_TONE = 178 } end
 a, b, c, d, e, f, g, h = 1, 2, 1, 1, 3, 1, 0, 5   -- b: the old Disposable roll (27): must do nothing
@@ -577,6 +596,21 @@ if (SAVED) {
   const nm = files['A/CHDK/DATA/CMNAMES.TXT'] || '';
   check(/^FILM=\S+/m.test(nm), `card used before: starts, and writes the names file (${JSON.stringify(nm)})`);
 }
+if (FLASH) {
+  const levels = (files['A/CHDK/LOGS/CMHALF.LOG'] || '').split('\n').filter((l) => l.startsWith('flash ')).map((l) => (/level=(\S+)/.exec(l) || [])[1]);
+  const saved = (files['A/CHDK/DATA/CANONMOD.TXT'] || '').trim().split('\n').pop();
+  if (FSAVED) {
+    check(flashShots.join(' ') === '1,1,2 1,0,2', `saved HIGH is used after a restart, then back to AUTO (${flashShots.join(' ')})`);
+    check(levels.join() === 'HIGH,AUTO' && saved === '0', `log and saved setting agree (${levels.join()}; saved ${saved})`);
+  } else {
+    check(flashShots.join(' ') === '1,0,1 1,1,0 1,1,1 1,1,2 1,0,2', `AUTO, LOW, MEDIUM, HIGH each reach the camera; CineStill stays AUTO (${flashShots.join(' ')})`);
+    check(levels.join() === 'AUTO,LOW,MEDIUM,HIGH,AUTO' && saved === '3', `log and saved setting agree (${levels.join()}; saved ${saved})`);
+  }
+  check((propsSet[121] ?? CAM_ADJ) === CAM_ADJ && (propsSet[141] ?? CAM_OUT) === CAM_OUT, "QUIT puts the camera's own flash settings back");
+  check(log.includes('print: CanonMod stopped.'), 'QUIT works');
+  console.log(failed ? `\n${failed} check(s) failed` : '\nall flash-strength checks passed');
+  process.exit(failed ? 1 : 0);
+}
 if (PRESS) {
   const hl = (files['A/CHDK/LOGS/CMHALF.LOG'] || '').split('\n');
   const fl = hl.filter((l) => l.startsWith('flash '));
@@ -588,7 +622,7 @@ if (PRESS) {
   check(log.filter((l) => l.startsWith('user half-presses')).every((l) => !(after(l) || '').startsWith('shot ')) && missed.length === 2 &&
     missed.some((l) => /let go at half-press .*full=false/.test(l)) && missed.some((l) => l.includes('no focus or exposure')),
     `half-press alone: no photo, and the log says why (${JSON.stringify(missed)})`);
-  check(fl[0].includes('film=party ') && /ready=true/.test(fl[0]) && wait(fl[0]) > 0, `forced flash in the sun still waits for its flash (${fl[0]})`);
+  check(fl[0].includes('film=party level=AUTO ') && /ready=true/.test(fl[0]) && wait(fl[0]) > 0, `forced flash in the sun still waits for its flash (${fl[0]})`);
   check(/ready=not-needed wait=0ms tv=861/.test(fl[1]), `auto flash in the sun: no flash wait at all (${fl[1]})`);
   check(/ready=true/.test(fl[3]) && wait(fl[3]) > 0, `auto flash in the dark: waits until charged (${fl[3]})`);
   check(/ready=false/.test(fl[4]) && wait(fl[4]) >= 8000, `flash never ready: gives up after 8 s and still shoots (${fl[4]})`);
@@ -885,7 +919,7 @@ check(csv[4]?.startsWith(`8,${firstVivid.id}`), `ZOOM jumped to the next group, 
 check(log.includes('print: CanonMod stopped.'), 'MORE > QUIT stops CanonMod cleanly');
 const state = files['A/CHDK/DATA/CANONMOD.TXT'] || '';
 const vi = order.indexOf(firstVivid) + 1;
-if (!SAVED) check(state === `${vi}\n1\n8\n0\n2\n3\n1\n1\n1\n2\n1\n1\n`, `state saved (film ${vi}, roll 1, 8 shots, date off, Instax, CREAM, ${STICKER1}, half print in camera, A waiting, pair 2, film tone on, HALF FRAME yes): ${JSON.stringify(state)}`);
+if (!SAVED) check(state === `${vi}\n1\n8\n0\n2\n3\n1\n1\n1\n2\n1\n1\n0\n`, `state saved (film ${vi}, roll 1, 8 shots, date off, Instax, CREAM, ${STICKER1}, half print in camera, A waiting, pair 2, film tone on, HALF FRAME yes, flash AUTO): ${JSON.stringify(state)}`);
 const names = (files['A/CHDK/DATA/CMNAMES.TXT'] || '').trim().split('\n');
 if (!SAVED) check(names.includes('PAPER=CREAM') && names.includes(`STICKER=${STICKER1}`) && names.some((l) => /^FILM=\w+$/.test(l)),
   `film, frame colour and sticker are also saved by NAME, so a changed list can't shift them (${JSON.stringify(names)})`);
